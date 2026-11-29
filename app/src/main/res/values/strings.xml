@@ -1,3 +1,17 @@
 <resources>
-    <string name="app_name">LuminoStudy</string>
+    <string name="app_name">Lumino Study</string>
+    <string name="brand_description">Logo de Lumino Study</string>
+    <string name="loading">Cargando</string>
+    <string name="secure_access">Acceso seguro</string>
+    <string name="welcome_back">Bienvenido de nuevo</string>
+    <string name="login_description">Ingresa a tu espacio académico para continuar.</string>
+    <string name="email">Correo electrónico</string>
+    <string name="password">Contraseña</string>
+    <string name="show_password">Mostrar</string>
+    <string name="hide_password">Ocultar</string>
+    <string name="sign_in">Iniciar sesión</string>
+    <string name="recovery_link">¿Olvidaste tu contraseña?</string>
+    <string name="institution_access_note">El acceso y los permisos son gestionados por tu institución.</string>
+    <string name="demo_mode_notice">Modo de demostración local. No se conecta a LuminoWeb ni crea una sesión.</string>
+    <string name="demo_credentials_hint">Prueba: estudiante@lumino.test · acudiente@lumino.test · profesor@lumino.test. Contraseña: LuminoDemo26!</string>
 </resources>
