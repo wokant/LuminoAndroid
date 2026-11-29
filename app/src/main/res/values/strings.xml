@@ -2,6 +2,8 @@
     <string name="app_name">Lumino Study</string>
     <string name="brand_description">Logo de Lumino Study</string>
     <string name="loading">Cargando</string>
+    <string name="restoring_session">Verificando la sesión guardada</string>
+    <string name="retry_session_restore">Reintentar restauración de sesión</string>
     <string name="secure_access">Acceso seguro</string>
     <string name="welcome_back">Bienvenido de nuevo</string>
     <string name="login_description">Ingresa a tu espacio académico para continuar.</string>
@@ -12,6 +14,14 @@
     <string name="sign_in">Iniciar sesión</string>
     <string name="recovery_link">¿Olvidaste tu contraseña?</string>
     <string name="institution_access_note">El acceso y los permisos son gestionados por tu institución.</string>
-    <string name="demo_mode_notice">Modo de demostración local. No se conecta a LuminoWeb ni crea una sesión.</string>
-    <string name="demo_credentials_hint">Prueba: estudiante@lumino.test · acudiente@lumino.test · profesor@lumino.test. Contraseña: LuminoDemo26!</string>
+    <string name="email_placeholder">nombre@colegio.edu.co</string>
+    <string name="password_placeholder">Escribe tu contraseña</string>
+    <string name="recovery_unavailable">La recuperación de contraseña todavía no está disponible en la aplicación.</string>
+    <string name="session_active">Sesión iniciada</string>
+    <string name="sign_out">Cerrar sesión</string>
+    <string name="sign_out_all">Cerrar todas las sesiones</string>
+    <string name="sign_out_all_confirmation">Esta acción revoca las sesiones activas de tu cuenta. ¿Deseas continuar?</string>
+    <string name="confirm">Confirmar</string>
+    <string name="cancel">Cancelar</string>
+    <string name="dismiss">Cerrar</string>
 </resources>

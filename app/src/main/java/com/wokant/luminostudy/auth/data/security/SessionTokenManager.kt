@@ -1,0 +1,119 @@
+package com.wokant.luminostudy.auth.data.security
+
+import com.wokant.luminostudy.auth.data.remote.AuthApi
+import com.wokant.luminostudy.auth.data.remote.RefreshRequestDto
+import com.wokant.luminostudy.network.ApiFailure
+import com.wokant.luminostudy.network.SessionRefreshUnavailableException
+import kotlinx.serialization.SerializationException
+import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/** Access tokens stay in process memory; only the rotating refresh token is persisted encrypted. */
+@Singleton
+class SessionTokenManager @Inject constructor(
+    private val refreshTokenStore: RefreshTokenStore,
+    private val authApi: AuthApi
+) {
+    private val lock = Any()
+    private var accessToken: String? = null
+
+    fun currentAccessToken(): String? = synchronized(lock) { accessToken }
+    fun currentRefreshToken(): String? = synchronized(lock) { refreshTokenStore.read() }
+
+    fun install(access: String, refresh: String) = synchronized(lock) {
+        require(access.isNotBlank() && refresh.isNotBlank())
+        refreshTokenStore.write(refresh)
+        accessToken = access
+    }
+
+    /** Called only by OkHttp's Authenticator on its worker thread, never on the UI thread. */
+    fun refreshBlocking(failedAuthorization: String?): String? = synchronized(lock) {
+        val currentAccess = accessToken ?: return@synchronized null
+        val failedToken = failedAuthorization?.removePrefix("Bearer ")
+        if (failedToken != currentAccess) return@synchronized currentAccess
+
+        val oldRefresh = refreshTokenStore.read() ?: return@synchronized null
+        rotateLocked(oldRefresh, TransientFailureMode.AUTHENTICATOR)
+    }
+
+    fun restoreBlocking(): String? = synchronized(lock) {
+        val oldRefresh = refreshTokenStore.read() ?: return@synchronized null
+        rotateLocked(oldRefresh, TransientFailureMode.RESTORE)
+    }
+
+    private fun rotateLocked(oldRefresh: String, failureMode: TransientFailureMode): String? {
+        val response = try {
+            authApi.refresh(RefreshRequestDto(oldRefresh)).execute()
+        } catch (failure: IOException) {
+            when (failureMode) {
+                TransientFailureMode.RESTORE -> throw ApiFailure.Transport(failure)
+                TransientFailureMode.AUTHENTICATOR -> throw SessionRefreshUnavailableException(failure)
+            }
+        } catch (_: SerializationException) {
+            clearLocked()
+            return null
+        } catch (failure: RuntimeException) {
+            if (failureMode == TransientFailureMode.RESTORE) throw ApiFailure.InvalidResponse
+            clearLocked()
+            return null
+        }
+        if (!response.isSuccessful) {
+            val statusCode = response.code()
+            if (statusCode == UNAUTHORIZED || statusCode == FORBIDDEN) {
+                clearLocked()
+                return null
+            }
+            if (statusCode in FIRST_SERVER_ERROR..LAST_SERVER_ERROR || statusCode == TOO_MANY_REQUESTS ||
+                statusCode == REQUEST_TIMEOUT
+            ) {
+                when (failureMode) {
+                    TransientFailureMode.RESTORE -> throw ApiFailure.Http(statusCode, null)
+                    TransientFailureMode.AUTHENTICATOR -> throw SessionRefreshUnavailableException(
+                        IOException("Refresh endpoint returned HTTP $statusCode")
+                    )
+                }
+            }
+            clearLocked()
+            return null
+        }
+        val body = response.body()
+        if (!response.isSuccessful || body == null || body.sessionScope != MOBILE_SCOPE ||
+            body.accessToken.isBlank() || body.refreshToken.isBlank()
+        ) {
+            clearLocked()
+            return null
+        }
+        refreshTokenStore.write(body.refreshToken)
+        accessToken = body.accessToken
+        return body.accessToken
+    }
+
+    fun clearForLogout(): Credentials? = synchronized(lock) {
+        val access = accessToken
+        val refresh = refreshTokenStore.read()
+        clearLocked()
+        if (access == null && refresh == null) null else Credentials(access, refresh)
+    }
+
+    fun clear() = synchronized(lock) { clearLocked() }
+
+    private fun clearLocked() {
+        accessToken = null
+        refreshTokenStore.clear()
+    }
+
+    data class Credentials(val access: String?, val refresh: String?)
+
+    private companion object {
+        const val MOBILE_SCOPE = "MOBILE"
+        const val UNAUTHORIZED = 401
+        const val FORBIDDEN = 403
+        const val REQUEST_TIMEOUT = 408
+        const val TOO_MANY_REQUESTS = 429
+        const val FIRST_SERVER_ERROR = 500
+        const val LAST_SERVER_ERROR = 599
+    }
+
+    private enum class TransientFailureMode { AUTHENTICATOR, RESTORE }
+}

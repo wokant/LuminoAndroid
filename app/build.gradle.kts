@@ -1,7 +1,14 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.hilt)
 }
+
+val developmentApiUrl = "http://10.0.2.2:3212/api/v1/"
+val stagingApiUrl = providers.gradleProperty("luminoStagingApiUrl").orElse("").get()
+val productionApiUrl = providers.gradleProperty("luminoProductionApiUrl").orElse("").get()
 
 android {
     namespace = "com.wokant.luminostudy"
@@ -19,6 +26,26 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    flavorDimensions += "environment"
+    productFlavors {
+        create("dev") {
+            dimension = "environment"
+            applicationIdSuffix = ".dev"
+            buildConfigField("String", "API_BASE_URL", "\"$developmentApiUrl\"")
+            buildConfigField("boolean", "ALLOW_LOCAL_CLEARTEXT", "true")
+        }
+        create("staging") {
+            dimension = "environment"
+            buildConfigField("String", "API_BASE_URL", "\"$stagingApiUrl\"")
+            buildConfigField("boolean", "ALLOW_LOCAL_CLEARTEXT", "false")
+        }
+        create("production") {
+            dimension = "environment"
+            buildConfigField("String", "API_BASE_URL", "\"$productionApiUrl\"")
+            buildConfigField("boolean", "ALLOW_LOCAL_CLEARTEXT", "false")
+        }
+    }
+
     buildTypes {
         release {
             optimization {
@@ -33,6 +60,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -45,7 +73,15 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.kotlinx.serialization)
+    implementation(libs.okhttp)
+    implementation(libs.coroutines.android)
+    implementation(libs.serialization.json)
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
     testImplementation(libs.junit)
+    testImplementation(libs.mockwebserver)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

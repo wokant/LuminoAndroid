@@ -1,10 +1,17 @@
 package com.wokant.luminostudy.auth.presentation
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import com.wokant.luminostudy.auth.domain.AuthResult
-import com.wokant.luminostudy.auth.domain.DemoSignIn
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.wokant.luminostudy.auth.domain.AuthRepository
+import com.wokant.luminostudy.auth.domain.model.SessionUser
+import com.wokant.luminostudy.network.ApiFailure
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.net.SocketTimeoutException
 
 data class LoginUiState(
     val email: String = "",
@@ -12,62 +19,152 @@ data class LoginUiState(
     val passwordVisible: Boolean = false,
     val isLoading: Boolean = false,
     val message: String? = null,
-    val isSuccess: Boolean = false
+    val isError: Boolean = false,
+    val recoveryMessageVisible: Boolean = false,
+    val logoutMessage: String? = null,
+    val isInitialized: Boolean = false,
+    val canRetryRestore: Boolean = false
 )
 
-class LoginViewModel(private val signIn: DemoSignIn) {
-    var state by mutableStateOf(LoginUiState())
-        private set
+@HiltViewModel
+class LoginViewModel @Inject constructor(private val repository: AuthRepository) : ViewModel() {
+    private val mutableState = MutableStateFlow(LoginUiState())
+    val state: StateFlow<LoginUiState> = mutableState.asStateFlow()
+    val session: StateFlow<SessionUser?> = repository.session
+
+    init {
+        restoreSession()
+    }
+
+    fun retryRestoreSession() {
+        if (mutableState.value.isInitialized && mutableState.value.canRetryRestore) restoreSession()
+    }
+
+    private fun restoreSession() {
+        mutableState.value = mutableState.value.copy(
+            isInitialized = false,
+            canRetryRestore = false,
+            message = null,
+            isError = false
+        )
+        viewModelScope.launch {
+            try {
+                repository.restoreSession()
+            } catch (failure: Exception) {
+                val canRetry = failure.isRetryableSessionRestoreFailure()
+                mutableState.value = mutableState.value.copy(
+                    message = failure.toLoginUiMessage(),
+                    isError = true,
+                    canRetryRestore = canRetry
+                )
+            } finally {
+                mutableState.value = mutableState.value.copy(isInitialized = true)
+            }
+        }
+    }
 
     fun onEmailChanged(value: String) {
-        state = state.copy(email = value, message = null, isSuccess = false)
+        mutableState.value = mutableState.value.copy(email = value, message = null, isError = false)
     }
 
     fun onPasswordChanged(value: String) {
-        state = state.copy(password = value, message = null, isSuccess = false)
+        mutableState.value = mutableState.value.copy(password = value, message = null, isError = false)
     }
 
     fun togglePasswordVisibility() {
-        state = state.copy(passwordVisible = !state.passwordVisible)
+        mutableState.value = mutableState.value.copy(passwordVisible = !mutableState.value.passwordVisible)
     }
 
     fun showRecoveryUnavailable() {
-        state = state.copy(
-            message = "La recuperación de contraseña no está disponible en esta demostración.",
-            isSuccess = false
+        mutableState.value = mutableState.value.copy(
+            recoveryMessageVisible = true,
+            message = "La recuperación de contraseña todavía no está disponible en la aplicación.",
+            isError = false
         )
     }
 
     fun submit() {
-        if (state.isLoading) return
-        if (state.email.isBlank() || state.password.isBlank()) {
-            state = state.copy(message = "Ingresa tu correo y contraseña.", isSuccess = false)
-            return
+        val current = mutableState.value
+        if (current.isLoading) return
+        val normalizedEmail = current.email.trim()
+        when (LoginInputValidator.validate(normalizedEmail, current.password)) {
+            LoginInputError.INVALID_EMAIL -> {
+                mutableState.value = current.copy(message = "Ingresa un correo electrónico válido.", isError = true)
+                return
+            }
+            LoginInputError.PASSWORD_TOO_SHORT -> {
+                mutableState.value = current.copy(message = "La contraseña debe tener al menos 12 caracteres.", isError = true)
+                return
+            }
+            null -> Unit
         }
-        if (!EMAIL_PATTERN.matches(state.email.trim())) {
-            state = state.copy(message = "Ingresa un correo electrónico válido.", isSuccess = false)
-            return
+        viewModelScope.launch {
+            mutableState.value = mutableState.value.copy(isLoading = true, message = null, isError = false)
+            try {
+                repository.login(normalizedEmail, current.password)
+                mutableState.value = mutableState.value.copy(password = "", message = null)
+            } catch (failure: Exception) {
+                mutableState.value = mutableState.value.copy(
+                    password = "",
+                    message = failure.toLoginUiMessage(),
+                    isError = true,
+                    canRetryRestore = failure.requiresPendingSessionRetry()
+                )
+            } finally {
+                mutableState.value = mutableState.value.copy(isLoading = false)
+            }
         }
-        if (state.password.length < MINIMUM_PASSWORD_LENGTH) {
-            state = state.copy(message = "La contraseña debe tener al menos 12 caracteres.", isSuccess = false)
-            return
-        }
+    }
 
-        state = when (signIn(state.email, state.password)) {
-            is AuthResult.Accepted -> state.copy(
-                password = "",
-                message = "Acceso de demostración correcto. No se creó una sesión.",
-                isSuccess = true
-            )
-            AuthResult.Rejected -> state.copy(
-                message = "No pudimos validar esos datos de demostración.",
-                isSuccess = false
+    fun logout() {
+        viewModelScope.launch {
+            val remoteRevoked = repository.logout()
+            mutableState.value = mutableState.value.copy(
+                logoutMessage = if (remoteRevoked) null else "Se cerró la sesión en este dispositivo; el servidor no confirmó la revocación."
             )
         }
     }
 
-    private companion object {
-        const val MINIMUM_PASSWORD_LENGTH = 12
-        val EMAIL_PATTERN = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+    fun logoutAll() {
+        viewModelScope.launch {
+            val remoteRevoked = repository.logoutAll()
+            mutableState.value = mutableState.value.copy(
+                logoutMessage = if (remoteRevoked) null else "Se cerró la sesión en este dispositivo; el servidor no confirmó la revocación."
+            )
+        }
     }
+
+    fun dismissLogoutMessage() {
+        mutableState.value = mutableState.value.copy(logoutMessage = null)
+    }
+
+}
+
+internal fun Exception.toLoginUiMessage(): String = when (this) {
+    is ApiFailure.Http -> when (statusCode) {
+        400 -> "Revisa el correo y la contraseña ingresados."
+        401 -> "Las credenciales no son válidas o la cuenta no tiene acceso móvil autorizado."
+        429 -> "No se pudo completar el inicio de sesión. Inténtalo más tarde."
+        else -> "No se pudo iniciar sesión. Inténtalo nuevamente."
+    }
+    is ApiFailure.Transport -> if (cause is SocketTimeoutException) {
+        "La solicitud tardó demasiado. Verifica tu conexión e inténtalo de nuevo."
+    } else {
+        "No se pudo conectar con Lumino Study. Verifica tu conexión."
+    }
+    ApiFailure.InvalidResponse -> "El servicio devolvió una respuesta que no se pudo validar."
+    ApiFailure.NotConfigured -> "Este ambiente no tiene un servicio configurado."
+    else -> "No se pudo completar la solicitud. Inténtalo nuevamente."
+}
+
+internal fun Exception.isRetryableSessionRestoreFailure(): Boolean = when (this) {
+    is ApiFailure.Transport -> true
+    is ApiFailure.Http -> statusCode == 408 || statusCode == 429 || statusCode in 500..599
+    else -> false
+}
+
+internal fun Exception.requiresPendingSessionRetry(): Boolean = when (this) {
+    is ApiFailure.Transport -> sessionPending
+    is ApiFailure.Http -> sessionPending
+    else -> false
 }

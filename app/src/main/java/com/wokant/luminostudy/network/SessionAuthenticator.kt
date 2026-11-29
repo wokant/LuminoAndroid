@@ -1,0 +1,31 @@
+package com.wokant.luminostudy.network
+
+import com.wokant.luminostudy.auth.data.security.SessionTokenManager
+import okhttp3.Authenticator
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.Route
+import javax.inject.Inject
+
+class SessionAuthenticator @Inject constructor(
+    private val tokenManager: SessionTokenManager
+) : Authenticator {
+    override fun authenticate(route: Route?, response: Response): Request? {
+        if (responseCount(response) >= MAX_AUTH_ATTEMPTS) return null
+        val failedAuthorization = response.request.header("Authorization")
+        val newAccessToken = tokenManager.refreshBlocking(failedAuthorization) ?: return null
+        if (failedAuthorization == "Bearer $newAccessToken") return null
+        return response.request.newBuilder()
+            .header("Authorization", "Bearer $newAccessToken")
+            .build()
+    }
+
+    private fun responseCount(response: Response): Int {
+        var count = 1
+        var prior = response.priorResponse
+        while (prior != null) { count++; prior = prior.priorResponse }
+        return count
+    }
+
+    private companion object { const val MAX_AUTH_ATTEMPTS = 2 }
+}

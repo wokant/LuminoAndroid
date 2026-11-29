@@ -1,0 +1,444 @@
+package com.wokant.luminostudy.auth
+
+import com.wokant.luminostudy.auth.data.remote.AuthApi
+import com.wokant.luminostudy.auth.data.remote.SessionApi
+import com.wokant.luminostudy.auth.data.repository.AuthRepositoryImpl
+import com.wokant.luminostudy.auth.data.security.RefreshTokenStore
+import com.wokant.luminostudy.auth.data.security.SessionTokenManager
+import com.wokant.luminostudy.auth.domain.model.MobileRole
+import com.wokant.luminostudy.network.ApiFailure
+import com.wokant.luminostudy.network.SessionRefreshUnavailableException
+import com.wokant.luminostudy.network.AuthTokenInterceptor
+import com.wokant.luminostudy.network.SessionAuthenticator
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
+import org.junit.Before
+import org.junit.Test
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+class SessionNetworkingTest {
+    private val server = MockWebServer()
+    private val json = Json { ignoreUnknownKeys = true }
+    private lateinit var store: InMemoryRefreshTokenStore
+    private lateinit var tokenManager: SessionTokenManager
+    private lateinit var authApi: AuthApi
+
+    @Before
+    fun setUp() {
+        server.start()
+        store = InMemoryRefreshTokenStore()
+        authApi = retrofit(
+            server.url("/api/v1/").toString(),
+            OkHttpClient.Builder().retryOnConnectionFailure(false).build()
+        ).create(AuthApi::class.java)
+        tokenManager = SessionTokenManager(store, authApi)
+    }
+
+    @After
+    fun tearDown() = server.shutdown()
+
+    @Test
+    fun concurrentExpiredRequestsShareOneRefreshAndStoreRotatedToken() {
+        tokenManager.install("old-access", "old-refresh")
+        server.enqueue(refreshResponse("new-access", "new-refresh").setBodyDelay(200, TimeUnit.MILLISECONDS))
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val calls = (1..2).map {
+                executor.submit<String?> {
+                    start.await()
+                    tokenManager.refreshBlocking("Bearer old-access")
+                }
+            }
+            start.countDown()
+            assertEquals("new-access", calls[0].get(5, TimeUnit.SECONDS))
+            assertEquals("new-access", calls[1].get(5, TimeUnit.SECONDS))
+            assertEquals(1, server.requestCount)
+            assertEquals("new-refresh", store.read())
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun restoreRotatesRefreshAndLoadsCurrentProfileFromAuthMe() = runBlocking {
+        store.write("stored-refresh")
+        server.enqueue(refreshResponse("restored-access", "rotated-refresh"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(activeProfile()))
+        val repository = repository()
+
+        val user = repository.restoreSession()
+
+        assertEquals("synthetic-user", user?.id)
+        assertEquals(setOf(MobileRole.STUDENT), user?.roles)
+        assertEquals("rotated-refresh", store.read())
+        val refresh = server.takeRequest()
+        assertEquals("/api/v1/auth/refresh", refresh.path)
+        val me = server.takeRequest()
+        assertEquals("/api/v1/auth/me", me.path)
+        assertEquals("Bearer restored-access", me.getHeader("Authorization"))
+    }
+
+    @Test
+    fun restoreRefreshTransportFailureIsTypedAndKeepsStoredRefresh() = runBlocking {
+        store.write("stored-refresh")
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+
+        val failure = assertThrows(ApiFailure.Transport::class.java) {
+            runBlocking { repository().restoreSession() }
+        }
+
+        assertTrue(failure.original is IOException)
+        assertEquals("stored-refresh", store.read())
+        assertNull(tokenManager.currentAccessToken())
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun restoreProfileDisconnectPreservesRotatedSessionWithoutLogout() = runBlocking {
+        store.write("stored-refresh")
+        server.enqueue(refreshResponse("restored-access", "rotated-refresh"))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+
+        val failure = assertThrows(ApiFailure.Transport::class.java) {
+            runBlocking { repository().restoreSession() }
+        }
+
+        assertTrue(failure.original is IOException)
+        assertEquals("rotated-refresh", store.read())
+        assertEquals("restored-access", tokenManager.currentAccessToken())
+        assertEquals(2, server.requestCount)
+        assertEquals("/api/v1/auth/refresh", server.takeRequest().path)
+        val profile = server.takeRequest()
+        assertEquals("/api/v1/auth/me", profile.path)
+        assertEquals("Bearer restored-access", profile.getHeader("Authorization"))
+    }
+
+    @Test
+    fun restoreProfileTimeoutPreservesRotatedSession() = runBlocking {
+        store.write("stored-refresh")
+        server.enqueue(refreshResponse("restored-access", "rotated-refresh"))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val repository = AuthRepositoryImpl(
+            authApi,
+            sessionApi(OkHttpClient.Builder().readTimeout(100, TimeUnit.MILLISECONDS).build()),
+            tokenManager,
+            json
+        )
+
+        val failure = assertThrows(ApiFailure.Transport::class.java) {
+            runBlocking { repository.restoreSession() }
+        }
+
+        assertTrue(failure.original is IOException)
+        assertEquals("rotated-refresh", store.read())
+        assertEquals("restored-access", tokenManager.currentAccessToken())
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun restoreProfileServerErrorPreservesRotatedSession() = runBlocking {
+        store.write("stored-refresh")
+        server.enqueue(refreshResponse("restored-access", "rotated-refresh"))
+        server.enqueue(MockResponse().setResponseCode(503).setBody("service unavailable"))
+
+        val failure = assertThrows(ApiFailure.Http::class.java) {
+            runBlocking { repository().restoreSession() }
+        }
+
+        assertEquals(503, failure.statusCode)
+        assertEquals("rotated-refresh", store.read())
+        assertEquals("restored-access", tokenManager.currentAccessToken())
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun unauthorizedProfileThenRefreshUnauthorizedClearsSession() = runBlocking {
+        store.write("stored-refresh")
+        server.enqueue(refreshResponse("restored-access", "rotated-refresh"))
+        server.enqueue(MockResponse().setResponseCode(401).setBody(
+            """{"statusCode":401,"message":"Unauthorized","path":"/api/v1/auth/me","timestamp":"2026-11-29T00:00:00.000Z"}"""
+        ))
+        server.enqueue(MockResponse().setResponseCode(401))
+
+        assertNull(repository().restoreSession())
+
+        assertNull(tokenManager.currentAccessToken())
+        assertNull(store.read())
+        assertEquals(3, server.requestCount)
+        assertEquals("/api/v1/auth/refresh", server.takeRequest().path)
+        assertEquals("/api/v1/auth/me", server.takeRequest().path)
+        val invalidRefresh = server.takeRequest()
+        assertEquals("/api/v1/auth/refresh", invalidRefresh.path)
+        assertTrue(invalidRefresh.body.readUtf8().contains("rotated-refresh"))
+    }
+
+    @Test
+    fun restoreUnauthorizedProfileThenTransientRefreshPreservesRotatedSession() = runBlocking {
+        store.write("stored-refresh")
+        server.enqueue(refreshResponse("restored-access", "rotated-refresh"))
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setResponseCode(503).setBody("temporarily unavailable"))
+
+        val failure = assertThrows(ApiFailure.Transport::class.java) {
+            runBlocking { repository().restoreSession() }
+        }
+
+        assertTrue(failure.original is SessionRefreshUnavailableException)
+        assertEquals("rotated-refresh", store.read())
+        assertEquals("restored-access", tokenManager.currentAccessToken())
+        assertEquals(3, server.requestCount)
+        assertEquals("/api/v1/auth/refresh", server.takeRequest().path)
+        assertEquals("/api/v1/auth/me", server.takeRequest().path)
+        assertEquals("/api/v1/auth/refresh", server.takeRequest().path)
+    }
+
+    @Test
+    fun restoreUnauthorizedProfileThenDisconnectedRefreshPreservesRotatedSession() = runBlocking {
+        store.write("stored-refresh")
+        server.enqueue(refreshResponse("restored-access", "rotated-refresh"))
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+
+        val failure = assertThrows(ApiFailure.Transport::class.java) {
+            runBlocking { repository().restoreSession() }
+        }
+
+        assertTrue(failure.original is SessionRefreshUnavailableException)
+        assertEquals("rotated-refresh", store.read())
+        assertEquals("restored-access", tokenManager.currentAccessToken())
+        assertEquals(3, server.requestCount)
+        assertEquals("/api/v1/auth/refresh", server.takeRequest().path)
+        assertEquals("/api/v1/auth/me", server.takeRequest().path)
+        assertEquals("/api/v1/auth/refresh", server.takeRequest().path)
+    }
+
+    @Test
+    fun loginUnauthorizedProfileThenTransientRefreshPreservesTokensAndMarksRetryable() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody(
+            """{"accessToken":"login-access","refreshToken":"login-refresh","expiresIn":"15m","sessionScope":"MOBILE"}"""
+        ))
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setResponseCode(503).setBody("temporarily unavailable"))
+
+        val failure = assertThrows(ApiFailure.Transport::class.java) {
+            runBlocking { repository().login("synthetic@example.test", "synthetic-password") }
+        }
+
+        assertTrue(failure.original is SessionRefreshUnavailableException)
+        assertTrue(failure.sessionPending)
+        assertEquals("login-access", tokenManager.currentAccessToken())
+        assertEquals("login-refresh", store.read())
+        assertEquals(3, server.requestCount)
+        assertEquals("/api/v1/auth/mobile/login", server.takeRequest().path)
+        assertEquals("/api/v1/auth/me", server.takeRequest().path)
+        assertEquals("/api/v1/auth/refresh", server.takeRequest().path)
+    }
+
+    @Test
+    fun loginUnauthorizedProfileThenRefreshUnauthorizedClearsTokens() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(200).setBody(
+            """{"accessToken":"login-access","refreshToken":"login-refresh","expiresIn":"15m","sessionScope":"MOBILE"}"""
+        ))
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setResponseCode(401))
+
+        assertThrows(ApiFailure.Http::class.java) {
+            runBlocking { repository().login("synthetic@example.test", "synthetic-password") }
+        }
+
+        assertNull(tokenManager.currentAccessToken())
+        assertNull(store.read())
+        assertEquals(3, server.requestCount)
+        assertEquals("/api/v1/auth/mobile/login", server.takeRequest().path)
+        assertEquals("/api/v1/auth/me", server.takeRequest().path)
+        assertEquals("/api/v1/auth/refresh", server.takeRequest().path)
+    }
+
+    @Test
+    fun invalidRefreshUnauthorizedResponseClearsLocalSession() {
+        tokenManager.install("old-access", "old-refresh")
+        server.enqueue(MockResponse().setResponseCode(401).setBody("not-json"))
+
+        assertNull(tokenManager.refreshBlocking("Bearer old-access"))
+        assertNull(tokenManager.currentAccessToken())
+        assertNull(store.read())
+    }
+
+    @Test
+    fun invalidSuccessfulRefreshPayloadClearsLocalSession() {
+        tokenManager.install("old-access", "old-refresh")
+        server.enqueue(MockResponse().setResponseCode(200).setBody(
+            """{"accessToken":"","refreshToken":"new-refresh","expiresIn":"15m","sessionId":"id","sessionScope":"MOBILE"}"""
+        ))
+
+        assertNull(tokenManager.refreshBlocking("Bearer old-access"))
+        assertNull(tokenManager.currentAccessToken())
+        assertNull(store.read())
+    }
+
+    @Test
+    fun logoutClearsLocalCredentialsAndSendsDocumentedRevocationRequest() = runBlocking {
+        tokenManager.install("access-for-logout", "refresh-for-logout")
+        server.enqueue(MockResponse().setResponseCode(204))
+
+        assertTrue(repository().logout())
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/auth/logout", request.path)
+        assertEquals("Bearer access-for-logout", request.getHeader("Authorization"))
+        assertTrue(request.body.readUtf8().contains("refresh-for-logout"))
+        assertNull(tokenManager.currentAccessToken())
+        assertNull(store.read())
+    }
+
+    @Test
+    fun logoutAllClearsLocallyAndSendsNoRequestBody() = runBlocking {
+        tokenManager.install("access-for-logout-all", "refresh-for-logout-all")
+        server.enqueue(MockResponse().setResponseCode(204))
+
+        assertTrue(repository().logoutAll())
+
+        val request = server.takeRequest()
+        assertEquals("/api/v1/auth/logout-all", request.path)
+        assertEquals("Bearer access-for-logout-all", request.getHeader("Authorization"))
+        assertEquals(0, request.body.size)
+        assertNull(tokenManager.currentAccessToken())
+        assertNull(store.read())
+    }
+
+    @Test
+    fun logoutClearsLocallyEvenWhenBackendIsOffline() = runBlocking {
+        tokenManager.install("access-offline", "refresh-offline")
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+
+        assertFalse(repository().logout())
+
+        assertEquals(1, server.requestCount)
+        assertNull(tokenManager.currentAccessToken())
+        assertNull(store.read())
+    }
+
+    @Test
+    fun authenticatedRequestRetriesOnlyOnceAfter401() {
+        tokenManager.install("expired-access", "refresh-for-retry")
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(refreshResponse("rotated-access", "rotated-refresh"))
+        server.enqueue(MockResponse().setResponseCode(401))
+        val client = OkHttpClient.Builder()
+            .addInterceptor(AuthTokenInterceptor(tokenManager))
+            .authenticator(SessionAuthenticator(tokenManager))
+            .build()
+
+        val response = client.newCall(Request.Builder().url(server.url("/api/v1/protected")).build()).execute()
+        response.close()
+
+        assertEquals(401, response.code)
+        assertEquals(3, server.requestCount)
+        assertEquals("/api/v1/protected", server.takeRequest().path)
+        assertEquals("/api/v1/auth/refresh", server.takeRequest().path)
+        assertEquals("/api/v1/protected", server.takeRequest().path)
+    }
+
+    @Test
+    fun malformedHttpErrorBodyRemainsTypedWithoutInventedErrorFields() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(400).setBody("{broken"))
+
+        val failure = assertThrows(ApiFailure.Http::class.java) {
+            runBlocking { repository().login("synthetic@example.test", "synthetic-password") }
+        }
+
+        assertEquals(400, failure.statusCode)
+        assertNull(failure.error)
+    }
+
+    @Test
+    fun documentedHttpErrorBodyMapsExactEnvelopeAndPolymorphicMessage() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setBody(
+            """{"statusCode":401,"message":["Unauthorized"],"path":"/api/v1/auth/mobile/login","timestamp":"2026-11-29T00:00:00.000Z","extra":"ignored"}"""
+        ))
+
+        val failure = assertThrows(ApiFailure.Http::class.java) {
+            runBlocking { repository().login("synthetic@example.test", "synthetic-password") }
+        }
+
+        assertEquals(401, failure.statusCode)
+        assertEquals(401, failure.error?.statusCode)
+        assertEquals("/api/v1/auth/mobile/login", failure.error?.path)
+        assertEquals(json.parseToJsonElement("[\"Unauthorized\"]"), failure.error?.message)
+    }
+
+    @Test
+    fun offlineAndTimeoutAreTypedTransportFailures() = runBlocking {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        val offline = assertThrows(ApiFailure.Transport::class.java) {
+            runBlocking { repository().login("synthetic@example.test", "synthetic-password") }
+        }
+        assertTrue(offline.original is IOException)
+
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val shortTimeoutApi = retrofit(
+            server.url("/api/v1/").toString(),
+            OkHttpClient.Builder().callTimeout(100, TimeUnit.MILLISECONDS).build()
+        ).create(AuthApi::class.java)
+        val timeoutRepository = AuthRepositoryImpl(
+            shortTimeoutApi,
+            sessionApi(),
+            tokenManager,
+            json
+        )
+        val timeout = assertThrows(ApiFailure.Transport::class.java) {
+            runBlocking { timeoutRepository.login("synthetic@example.test", "synthetic-password") }
+        }
+        assertTrue(timeout.original is IOException)
+    }
+
+    private fun repository(): AuthRepositoryImpl = AuthRepositoryImpl(authApi, sessionApi(), tokenManager, json)
+
+    private fun sessionApi(baseClient: OkHttpClient = OkHttpClient()): SessionApi {
+        val client = baseClient.newBuilder().retryOnConnectionFailure(false).addInterceptor { chain ->
+            val access = tokenManager.currentAccessToken()
+            val request = if (access == null) chain.request() else chain.request().newBuilder()
+                .header("Authorization", "Bearer $access").build()
+            chain.proceed(request)
+        }.authenticator(com.wokant.luminostudy.network.SessionAuthenticator(tokenManager)).build()
+        return retrofit(server.url("/api/v1/").toString(), client).create(SessionApi::class.java)
+    }
+
+    private fun refreshResponse(access: String, refresh: String): MockResponse = MockResponse()
+        .setResponseCode(200)
+        .setBody("""{"accessToken":"$access","refreshToken":"$refresh","expiresIn":"15m","sessionId":"synthetic-id","sessionScope":"MOBILE"}""")
+
+    private fun activeProfile(): String = """{"id":"synthetic-user","email":"student@example.test","firstName":"Test","lastName":"Student","phone":null,"status":"ACTIVE","memberships":[{"schoolId":"synthetic-school","status":"ACTIVE","school":{"id":"synthetic-school","name":"Test School","isActive":true}}],"userRoles":[{"role":"STUDENT","schoolId":"synthetic-school"}]}"""
+
+    private fun retrofit(baseUrl: String, client: OkHttpClient): Retrofit = Retrofit.Builder()
+        .baseUrl(baseUrl)
+        .client(client)
+        .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+        .build()
+
+    private class InMemoryRefreshTokenStore : RefreshTokenStore {
+        @Volatile private var refreshToken: String? = null
+        override fun read(): String? = refreshToken
+        override fun write(refreshToken: String) { this.refreshToken = refreshToken }
+        override fun clear() { refreshToken = null }
+    }
+}

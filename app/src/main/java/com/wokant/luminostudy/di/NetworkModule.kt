@@ -1,0 +1,68 @@
+package com.wokant.luminostudy.di
+
+import com.wokant.luminostudy.BuildConfig
+import com.wokant.luminostudy.auth.data.remote.AuthApi
+import com.wokant.luminostudy.auth.data.remote.ConfiguredAuthApi
+import com.wokant.luminostudy.auth.data.remote.ConfiguredSessionApi
+import com.wokant.luminostudy.auth.data.remote.SessionApi
+import com.wokant.luminostudy.network.AuthTokenInterceptor
+import com.wokant.luminostudy.network.ApiBaseUrl
+import com.wokant.luminostudy.network.SessionAuthenticator
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+import javax.inject.Named
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object NetworkModule {
+    @Provides
+    @Singleton
+    fun json(): Json = Json { ignoreUnknownKeys = true }
+
+    @Provides
+    @Singleton
+    @Named("apiBaseUrl")
+    fun apiBaseUrl(): String? = BuildConfig.API_BASE_URL.takeIf(String::isNotBlank)
+
+    @Provides
+    @Singleton
+    @Named("rawHttp")
+    fun rawHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
+
+    @Provides
+    @Singleton
+    fun authApi(@Named("apiBaseUrl") baseUrl: String?, json: Json, @Named("rawHttp") client: OkHttpClient): AuthApi =
+        ConfiguredAuthApi(baseUrl, json, client)
+
+    @Provides
+    @Singleton
+    @Named("sessionHttp")
+    fun sessionHttpClient(
+        @Named("rawHttp") raw: OkHttpClient,
+        interceptor: AuthTokenInterceptor,
+        authenticator: SessionAuthenticator
+    ): OkHttpClient = raw.newBuilder()
+        .addInterceptor(interceptor)
+        .authenticator(authenticator)
+        .build()
+
+    @Provides
+    @Singleton
+    fun sessionApi(
+        @Named("apiBaseUrl") baseUrl: String?,
+        json: Json,
+        @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>
+    ): SessionApi = ConfiguredSessionApi(baseUrl, json, client)
+}

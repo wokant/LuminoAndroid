@@ -1,11 +1,7 @@
 # Lumino Study Android
 
-MOB.2.1 provides the initial native foundation with Compose Splash and Login screens. Authentication is a deterministic local demonstration only: it does not contact LuminoWeb, create tokens or sessions, or persist credentials.
+Native Android application built with Kotlin, Jetpack Compose, MVVM and Clean Architecture. MOB.2.2 adds local-development networking and mobile authentication against the documented LuminoWeb API contracts.
 
-Demo accounts (password `LuminoDemo26!`):
+The development variant points to `http://10.0.2.2:3212/api/v1/`. Staging and production require the Gradle properties `luminoStagingApiUrl` and `luminoProductionApiUrl`; those environments reject cleartext traffic. Do not place credentials, tokens, or production secrets in this repository.
 
-- `estudiante@lumino.test`
-- `acudiente@lumino.test`
-- `profesor@lumino.test`
-
-Run the app from Android Studio or with `./gradlew :app:assembleDebug`. Run local JVM tests with `./gradlew :app:testDebugUnitTest`; the Compose UI test is under `:app:connectedDebugAndroidTest`.
+Build the local development app with `./gradlew :app:assembleDevDebug`. Run JVM checks with `./gradlew :app:testDevDebugUnitTest` and emulator checks with `./gradlew :app:connectedDevDebugAndroidTest`.
