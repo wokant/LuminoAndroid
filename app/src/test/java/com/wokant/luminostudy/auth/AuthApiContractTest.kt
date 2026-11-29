@@ -64,7 +64,23 @@ class AuthApiContractTest {
     }
 
     @Test
-    fun logoutAndLogoutAllUseDocumentedBodyAndBearerContract() = runBlocking {
+    fun mobileLogoutUsesOnlyRefreshBodyAndIsRepeatable() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(204))
+        server.enqueue(MockResponse().setResponseCode(204))
+        val requestBody = RefreshRequestDto("opaque-synthetic-refresh-token-0123456789")
+        assertTrue(api.mobileLogout(requestBody).isSuccessful)
+        assertTrue(api.mobileLogout(requestBody).isSuccessful)
+        repeat(2) {
+            val request = server.takeRequest()
+            assertEquals("POST", request.method)
+            assertEquals("/api/v1/auth/mobile/logout", request.path)
+            assertFalse(request.getHeader("Authorization") != null)
+            assertTrue(request.body.readUtf8().contains("refreshToken"))
+        }
+    }
+
+    @Test
+    fun legacyLogoutAndLogoutAllContractsRemainUnchanged() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(204))
         server.enqueue(MockResponse().setResponseCode(204))
         assertTrue(api.logout("Bearer test-access", RefreshRequestDto("opaque-synthetic-refresh-token-0123456789")).isSuccessful)

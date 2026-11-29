@@ -23,6 +23,10 @@ interface AuthApi {
         @Body request: RefreshRequestDto
     ): Response<Unit>
 
+    /** Revokes a MOBILE refresh chain without requiring a possibly expired access token. */
+    @POST("auth/mobile/logout")
+    suspend fun mobileLogout(@Body request: RefreshRequestDto): Response<Unit>
+
     @POST("auth/logout-all")
     suspend fun logoutAll(@Header("Authorization") authorization: String): Response<Unit>
 

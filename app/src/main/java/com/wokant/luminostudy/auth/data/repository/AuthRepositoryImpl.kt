@@ -3,9 +3,9 @@ package com.wokant.luminostudy.auth.data.repository
 import com.wokant.luminostudy.auth.data.remote.AuthApi
 import com.wokant.luminostudy.auth.data.remote.AuthMeResponseDto
 import com.wokant.luminostudy.auth.data.remote.LoginRequestDto
-import com.wokant.luminostudy.auth.data.remote.RefreshRequestDto
 import com.wokant.luminostudy.auth.data.remote.SessionApi
 import com.wokant.luminostudy.auth.data.security.SessionTokenManager
+import com.wokant.luminostudy.auth.data.security.PendingMobileLogoutRevoker
 import com.wokant.luminostudy.auth.domain.AuthRepository
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
@@ -30,6 +30,7 @@ class AuthRepositoryImpl @Inject constructor(
     private val authApi: AuthApi,
     private val sessionApi: SessionApi,
     private val tokenManager: SessionTokenManager,
+    private val logoutRevoker: PendingMobileLogoutRevoker,
     private val json: Json
 ) : AuthRepository {
     private val mutableSession = MutableStateFlow<SessionUser?>(null)
@@ -78,13 +79,8 @@ class AuthRepositoryImpl @Inject constructor(
     override suspend fun logout(): Boolean {
         mutableSession.value = null
         val credentials = tokenManager.clearForLogout() ?: return true
-        val access = credentials.access ?: return false
         val refresh = credentials.refresh ?: return false
-        return try {
-            authApi.logout("Bearer $access", RefreshRequestDto(refresh)).isSuccessful
-        } catch (_: Exception) {
-            false
-        }
+        return logoutRevoker.revoke(refresh)
     }
 
     override suspend fun logoutAll(): Boolean {
@@ -114,16 +110,7 @@ class AuthRepositoryImpl @Inject constructor(
     private suspend fun revokeAndClear() {
         val credentials = tokenManager.clearForLogout()
         mutableSession.value = null
-        if (credentials?.access != null && credentials.refresh != null) {
-            try {
-                authApi.logout(
-                    "Bearer ${credentials.access}",
-                    RefreshRequestDto(credentials.refresh)
-                )
-            } catch (_: Exception) {
-                // Local credentials are already removed; remote refresh may remain until it expires.
-            }
-        }
+        credentials?.refresh?.let { logoutRevoker.revoke(it) }
     }
 
     private fun <T : Any> Response<T>.requireBody(): T {

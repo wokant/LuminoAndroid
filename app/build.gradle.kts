@@ -6,7 +6,7 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
-val developmentApiUrl = "http://10.0.2.2:3212/api/v1/"
+val developmentApiUrl = "http://10.0.2.2:3215/api/v1/"
 val stagingApiUrl = providers.gradleProperty("luminoStagingApiUrl").orElse("").get()
 val productionApiUrl = providers.gradleProperty("luminoProductionApiUrl").orElse("").get()
 

@@ -6,8 +6,10 @@
 <data-extraction-rules>
     <device-transfer>
         <exclude domain="sharedpref" path="lumino_secure_session.xml" />
+        <exclude domain="sharedpref" path="lumino_pending_revocations.xml" />
     </device-transfer>
     <cloud-backup>
         <exclude domain="sharedpref" path="lumino_secure_session.xml" />
+        <exclude domain="sharedpref" path="lumino_pending_revocations.xml" />
     </cloud-backup>
 </data-extraction-rules>

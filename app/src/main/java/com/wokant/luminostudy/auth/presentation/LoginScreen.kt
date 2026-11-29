@@ -43,6 +43,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wokant.luminostudy.R
 import com.wokant.luminostudy.designsystem.brand.LuminoLogo
+import com.wokant.luminostudy.ui.theme.LuminoColors
 
 @Composable
 fun LoginScreen(viewModel: LoginViewModel) {
@@ -108,7 +110,7 @@ fun LoginScreen(viewModel: LoginViewModel) {
 
                 Text(
                     text = stringResource(R.string.email),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 21.sp, lineHeight = 28.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.Medium
                 )
@@ -139,7 +141,7 @@ fun LoginScreen(viewModel: LoginViewModel) {
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = stringResource(R.string.password),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 21.sp, lineHeight = 28.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.Medium
                 )
@@ -227,14 +229,14 @@ fun LoginScreen(viewModel: LoginViewModel) {
                     modifier = Modifier.fillMaxWidth().height(54.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = MaterialTheme.colorScheme.onSecondary
+                        containerColor = LuminoColors.BrandCorporate,
+                        contentColor = LuminoColors.SurfaceLight
                     )
                 ) {
                     if (state.isLoading) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
-                            color = MaterialTheme.colorScheme.onSecondary,
+                            color = LuminoColors.SurfaceLight,
                             strokeWidth = 2.dp
                         )
                     } else {
@@ -257,8 +259,10 @@ fun LoginScreen(viewModel: LoginViewModel) {
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = stringResource(R.string.institution_access_note),
+                    modifier = Modifier.fillMaxWidth(),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
                 )
             }
         }

@@ -20,6 +20,7 @@ class ConfiguredAuthApi(
     override fun refresh(request: RefreshRequestDto) = api().refresh(request)
     override suspend fun refreshSuspend(request: RefreshRequestDto) = api().refreshSuspend(request)
     override suspend fun logout(authorization: String, request: RefreshRequestDto) = api().logout(authorization, request)
+    override suspend fun mobileLogout(request: RefreshRequestDto) = api().mobileLogout(request)
     override suspend fun logoutAll(authorization: String) = api().logoutAll(authorization)
 
     private fun api(): AuthApi = delegate ?: synchronized(this) {

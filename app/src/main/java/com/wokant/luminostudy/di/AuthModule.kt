@@ -3,6 +3,10 @@ package com.wokant.luminostudy.di
 import com.wokant.luminostudy.auth.data.repository.AuthRepositoryImpl
 import com.wokant.luminostudy.auth.data.security.EncryptedRefreshTokenStore
 import com.wokant.luminostudy.auth.data.security.RefreshTokenStore
+import com.wokant.luminostudy.auth.data.security.EncryptedPendingRevocationStore
+import com.wokant.luminostudy.auth.data.security.PendingRevocationStore
+import com.wokant.luminostudy.auth.data.security.AndroidPendingMobileLogoutRevoker
+import com.wokant.luminostudy.auth.data.security.PendingMobileLogoutRevoker
 import com.wokant.luminostudy.auth.domain.AuthRepository
 import dagger.Binds
 import dagger.Module
@@ -20,4 +24,12 @@ abstract class AuthModule {
     @Binds
     @Singleton
     abstract fun refreshTokenStore(implementation: EncryptedRefreshTokenStore): RefreshTokenStore
+
+    @Binds
+    @Singleton
+    abstract fun pendingRevocationStore(implementation: EncryptedPendingRevocationStore): PendingRevocationStore
+
+    @Binds
+    @Singleton
+    abstract fun pendingMobileLogoutRevoker(implementation: AndroidPendingMobileLogoutRevoker): PendingMobileLogoutRevoker
 }

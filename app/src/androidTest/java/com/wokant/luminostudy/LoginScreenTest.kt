@@ -1,8 +1,16 @@
 package com.wokant.luminostudy
 
+import android.content.ContentValues
+import android.graphics.Bitmap
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.test.platform.app.InstrumentationRegistry
 import com.wokant.luminostudy.auth.domain.AuthRepository
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.auth.presentation.LoginScreen
@@ -28,6 +36,38 @@ class LoginScreenTest {
         compose.onNodeWithText("Contraseña").assertIsDisplayed()
         compose.onNodeWithText("estudiante@lumino.test").assertDoesNotExist()
         compose.onNodeWithText("LuminoDemo26!").assertDoesNotExist()
+    }
+
+    @Test
+    fun capturesFinalLightLogin() {
+        compose.setContent { LuminoStudyTheme(darkTheme = false) { LoginScreen(LoginViewModel(FakeAuthRepository())) } }
+        compose.onNodeWithText("Correo electrónico").assertIsDisplayed()
+        compose.waitForIdle()
+        saveScreenshot("mob22_login_light_final.png")
+    }
+
+    @Test
+    fun capturesFinalDarkLogin() {
+        compose.setContent { LuminoStudyTheme(darkTheme = true) { LoginScreen(LoginViewModel(FakeAuthRepository())) } }
+        compose.onNodeWithText("Correo electrónico").assertIsDisplayed()
+        compose.waitForIdle()
+        saveScreenshot("mob22_login_dark_final.png")
+    }
+
+    private fun saveScreenshot(fileName: String) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/LuminoStudy")
+        }
+        val uri = checkNotNull(context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+        val screenshot = compose.onRoot().captureToImage().asAndroidBitmap()
+        context.contentResolver.openOutputStream(uri).use { output ->
+            checkNotNull(output)
+            check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, output))
+        }
+        screenshot.recycle()
     }
 
     private class FakeAuthRepository : AuthRepository {

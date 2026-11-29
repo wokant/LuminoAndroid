@@ -4,6 +4,7 @@ import com.wokant.luminostudy.auth.data.remote.AuthApi
 import com.wokant.luminostudy.auth.data.remote.SessionApi
 import com.wokant.luminostudy.auth.data.repository.AuthRepositoryImpl
 import com.wokant.luminostudy.auth.data.security.RefreshTokenStore
+import com.wokant.luminostudy.auth.data.security.PendingMobileLogoutRevoker
 import com.wokant.luminostudy.auth.data.security.SessionTokenManager
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.network.ApiFailure
@@ -39,6 +40,7 @@ class SessionNetworkingTest {
     private lateinit var store: InMemoryRefreshTokenStore
     private lateinit var tokenManager: SessionTokenManager
     private lateinit var authApi: AuthApi
+    private lateinit var logoutRevoker: TestPendingMobileLogoutRevoker
 
     @Before
     fun setUp() {
@@ -49,6 +51,7 @@ class SessionNetworkingTest {
             OkHttpClient.Builder().retryOnConnectionFailure(false).build()
         ).create(AuthApi::class.java)
         tokenManager = SessionTokenManager(store, authApi)
+        logoutRevoker = TestPendingMobileLogoutRevoker(authApi)
     }
 
     @After
@@ -140,6 +143,7 @@ class SessionNetworkingTest {
             authApi,
             sessionApi(OkHttpClient.Builder().readTimeout(100, TimeUnit.MILLISECONDS).build()),
             tokenManager,
+            logoutRevoker,
             json
         )
 
@@ -303,8 +307,8 @@ class SessionNetworkingTest {
 
         val request = server.takeRequest()
         assertEquals("POST", request.method)
-        assertEquals("/api/v1/auth/logout", request.path)
-        assertEquals("Bearer access-for-logout", request.getHeader("Authorization"))
+        assertEquals("/api/v1/auth/mobile/logout", request.path)
+        assertNull(request.getHeader("Authorization"))
         assertTrue(request.body.readUtf8().contains("refresh-for-logout"))
         assertNull(tokenManager.currentAccessToken())
         assertNull(store.read())
@@ -328,13 +332,47 @@ class SessionNetworkingTest {
     @Test
     fun logoutClearsLocallyEvenWhenBackendIsOffline() = runBlocking {
         tokenManager.install("access-offline", "refresh-offline")
-        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        logoutRevoker.online = false
 
         assertFalse(repository().logout())
 
-        assertEquals(1, server.requestCount)
+        assertEquals(0, server.requestCount)
         assertNull(tokenManager.currentAccessToken())
         assertNull(store.read())
+        assertEquals(listOf("refresh-offline"), logoutRevoker.pendingTokens)
+
+        logoutRevoker.online = true
+        logoutRevoker.retryPending()
+        assertTrue("Pending count=${logoutRevoker.pendingTokens.size}", logoutRevoker.pendingTokens.isEmpty())
+    }
+
+    @Test
+    fun mobileLogoutWithExpiredAccessUsesRefreshOnlyAndDoesNotSendBearer() = runBlocking {
+        tokenManager.install("expired-access", "refresh-expired-access")
+        server.enqueue(MockResponse().setResponseCode(204))
+
+        assertTrue(repository().logout())
+
+        val request = server.takeRequest()
+        assertEquals("/api/v1/auth/mobile/logout", request.path)
+        assertNull(request.getHeader("Authorization"))
+        assertTrue(request.body.readUtf8().contains("refresh-expired-access"))
+        assertNull(tokenManager.currentAccessToken())
+    }
+
+    @Test
+    fun pendingLogoutForPreviousSessionNeverReplacesOrAuthenticatesNextSession() = runBlocking {
+        tokenManager.install("old-access", "old-session-refresh")
+        logoutRevoker.online = false
+        assertFalse(repository().logout())
+
+        tokenManager.install("new-access", "new-session-refresh")
+        logoutRevoker.online = true
+        logoutRevoker.retryPending()
+
+        assertEquals("new-session-refresh", tokenManager.currentRefreshToken())
+        assertEquals("new-session-refresh", tokenManager.currentRefreshToken())
+        assertTrue(logoutRevoker.pendingTokens.isEmpty())
     }
 
     @Test
@@ -403,6 +441,7 @@ class SessionNetworkingTest {
             shortTimeoutApi,
             sessionApi(),
             tokenManager,
+            logoutRevoker,
             json
         )
         val timeout = assertThrows(ApiFailure.Transport::class.java) {
@@ -411,7 +450,7 @@ class SessionNetworkingTest {
         assertTrue(timeout.original is IOException)
     }
 
-    private fun repository(): AuthRepositoryImpl = AuthRepositoryImpl(authApi, sessionApi(), tokenManager, json)
+    private fun repository(): AuthRepositoryImpl = AuthRepositoryImpl(authApi, sessionApi(), tokenManager, logoutRevoker, json)
 
     private fun sessionApi(baseClient: OkHttpClient = OkHttpClient()): SessionApi {
         val client = baseClient.newBuilder().retryOnConnectionFailure(false).addInterceptor { chain ->
@@ -440,5 +479,22 @@ class SessionNetworkingTest {
         override fun read(): String? = refreshToken
         override fun write(refreshToken: String) { this.refreshToken = refreshToken }
         override fun clear() { refreshToken = null }
+    }
+
+    private class TestPendingMobileLogoutRevoker(private val api: AuthApi) : PendingMobileLogoutRevoker {
+        val pendingTokens = mutableListOf<String>()
+        var online = true
+
+        override suspend fun revoke(refreshToken: String): Boolean {
+            if (refreshToken !in pendingTokens) pendingTokens += refreshToken
+            if (!online) return false
+            val response = runCatching { api.mobileLogout(com.wokant.luminostudy.auth.data.remote.RefreshRequestDto(refreshToken)) }.getOrNull()
+            if (response?.isSuccessful == true) pendingTokens.remove(refreshToken)
+            return response?.isSuccessful == true
+        }
+
+        override suspend fun retryPending() {
+            if (online) pendingTokens.clear()
+        }
     }
 }
