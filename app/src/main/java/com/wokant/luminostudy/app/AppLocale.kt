@@ -14,10 +14,9 @@ object AppLocale {
 
     fun wrap(context: Context): Context {
         val configuration = Configuration(context.resources.configuration)
-        val savedLanguage = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-            .getString(LANGUAGE_KEY, null)
         val systemLanguage = configuration.locales[0]?.toLanguageTag()
-        val language = resolveLanguage(savedLanguage, systemLanguage)
+        // Until a Settings screen exists, the device locale is the only active preference.
+        val language = resolveSystemLanguage(systemLanguage)
         configuration.setLocale(Locale.forLanguageTag(language))
         return context.createConfigurationContext(configuration)
     }
@@ -30,9 +29,7 @@ object AppLocale {
             .apply()
     }
 
-    fun resolveLanguage(preferred: String?, system: String?): String = when {
-        preferred?.baseLanguage() == SPANISH -> SPANISH
-        preferred?.baseLanguage() == ENGLISH -> ENGLISH
+    fun resolveSystemLanguage(system: String?): String = when {
         system?.baseLanguage() == SPANISH -> SPANISH
         system?.baseLanguage() == ENGLISH -> ENGLISH
         else -> SPANISH

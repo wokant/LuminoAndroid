@@ -93,7 +93,6 @@ import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.designsystem.brand.LuminoLogo
-import com.wokant.luminostudy.ui.i18n.LanguageSelector
 
 @Composable
 fun MobileContextLoadingScreen() {
@@ -131,7 +130,6 @@ fun InstitutionSelectionScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item { LuminoLogo(Modifier.size(width = 88.dp, height = 70.dp)) }
-            item { LanguageSelector(Modifier.fillMaxWidth()) }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -222,7 +220,6 @@ fun RoleSelectionScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item { LuminoLogo(Modifier.size(width = 88.dp, height = 70.dp)) }
-            item { LanguageSelector(Modifier.fillMaxWidth()) }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -325,7 +322,6 @@ fun ContextUnavailableScreen(
             Spacer(Modifier.height(12.dp))
             Text(stringResource(message), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(12.dp))
-            LanguageSelector(Modifier.fillMaxWidth())
             Spacer(Modifier.height(24.dp))
             if (retryable) {
                 Button(onClick = onRetry, modifier = Modifier.fillMaxWidth().height(52.dp)) {
@@ -470,7 +466,6 @@ fun RolePortalScreen(
             modifier = Modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-                LanguageSelector(Modifier.fillMaxWidth())
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

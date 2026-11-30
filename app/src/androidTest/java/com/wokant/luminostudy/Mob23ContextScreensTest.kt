@@ -56,6 +56,12 @@ class Mob23ContextScreensTest {
         }
         context.createConfigurationContext(configuration)
     }
+    private val englishContext: Context by lazy {
+        val configuration = Configuration(context.resources.configuration).apply {
+            setLocale(Locale.forLanguageTag("en-US"))
+        }
+        context.createConfigurationContext(configuration)
+    }
 
     @Test
     fun institutionAndRoleSelectorsAreInteractiveAndCaptureBothThemes() {
@@ -143,6 +149,69 @@ class Mob23ContextScreensTest {
                     if (dark) Color.rgb(24, 34, 48) else Color.WHITE
                 )
             }
+        }
+    }
+
+    @Test
+    fun capturesInstitutionRoleAndPortalScreensInSpanishAndEnglishWithoutLanguageSelector() {
+        val user = syntheticUser()
+        val institution = user.memberships.first()
+        val loginViewModel = LoginViewModel(FakeAuthRepository())
+        var language by mutableStateOf("es")
+        var screen by mutableStateOf(LocalizedScreen.INSTITUTIONS)
+
+        compose.setContent {
+            val localizedContext = if (language == "es") spanishContext else englishContext
+            CompositionLocalProvider(
+                LocalContext provides localizedContext,
+                LocalConfiguration provides localizedContext.resources.configuration
+            ) {
+                LuminoStudyTheme(darkTheme = false) {
+                    when (screen) {
+                        LocalizedScreen.INSTITUTIONS -> InstitutionSelectionScreen(user, user.memberships, {}, {})
+                        LocalizedScreen.PROFILES -> RoleSelectionScreen(user, institution, {}, {}, {})
+                        LocalizedScreen.PORTAL -> RolePortalScreen(
+                            user = user,
+                            context = MobileContext(institution.schoolId, MobileRole.STUDENT),
+                            institution = institution,
+                            loginViewModel = loginViewModel,
+                            onChangeInstitution = {},
+                            onChangeRole = {}
+                        )
+                    }
+                }
+            }
+        }
+
+        for (selectedLanguage in listOf("es", "en")) {
+            language = selectedLanguage
+            compose.waitForIdle()
+            screen = LocalizedScreen.INSTITUTIONS
+            compose.waitForIdle()
+            compose.onNodeWithText(if (language == "es") "Selecciona tu institución" else "Select your institution")
+                .assertIsDisplayed()
+            compose.onNodeWithText("Escuela Norte").assertIsDisplayed()
+            assertLanguageSelectorAbsent()
+            saveI18nScreenshot("android-institutions-$language.png")
+
+            screen = LocalizedScreen.PROFILES
+            compose.waitForIdle()
+            compose.onNodeWithText(if (language == "es") "Selecciona tu espacio" else "Choose your space")
+                .assertIsDisplayed()
+            compose.onNodeWithText("Escuela Norte").assertIsDisplayed()
+            assertLanguageSelectorAbsent()
+            saveI18nScreenshot("android-profiles-$language.png")
+
+            screen = LocalizedScreen.PORTAL
+            compose.waitForIdle()
+            compose.onNodeWithText(if (language == "es") "Portal Estudiante" else "Student portal")
+                .assertIsDisplayed()
+            compose.onNodeWithText(
+                if (language == "es") "El contenido autorizado de este espacio se integrará en fases posteriores."
+                else "Authorized content for this space will be added in a later phase."
+            ).assertIsDisplayed()
+            assertLanguageSelectorAbsent()
+            saveI18nScreenshot("android-portal-$language.png")
         }
     }
 
@@ -247,6 +316,26 @@ class Mob23ContextScreensTest {
         bitmap.recycle()
     }
 
+    private fun saveI18nScreenshot(fileName: String) {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/LuminoStudy-I18N-Mobile-20261130-final")
+        }
+        val uri = checkNotNull(context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        context.contentResolver.openOutputStream(uri).use { output ->
+            checkNotNull(output)
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+        }
+        bitmap.recycle()
+    }
+
+    private fun assertLanguageSelectorAbsent() {
+        compose.onAllNodesWithText("Idioma").assertCountEquals(0)
+        compose.onAllNodesWithText("Language").assertCountEquals(0)
+    }
+
     private fun assertNavigationSurface(expected: Int, bitmap: Bitmap, label: String = "portal") {
         val navigationBar = compose.onNodeWithTag("portalNavigationBar")
         navigationBar.assertIsDisplayed()
@@ -257,13 +346,15 @@ class Mob23ContextScreensTest {
     }
 
     private fun setSpanishContent(content: @Composable () -> Unit) {
+        setLocalizedContent(spanishContext, content)
+    }
+
+    private fun setLocalizedContent(localizedContext: Context, content: @Composable () -> Unit) {
         compose.setContent {
             CompositionLocalProvider(
-                LocalContext provides spanishContext,
-                LocalConfiguration provides spanishContext.resources.configuration
-            ) {
-                content()
-            }
+                LocalContext provides localizedContext,
+                LocalConfiguration provides localizedContext.resources.configuration
+            ) { content() }
         }
     }
 
@@ -285,6 +376,7 @@ class Mob23ContextScreensTest {
     }
 
     private enum class SelectorScreen { INSTITUTIONS, ROLES }
+    private enum class LocalizedScreen { INSTITUTIONS, PROFILES, PORTAL }
 
     private class FakeAuthRepository : AuthRepository {
         override val session: StateFlow<SessionUser?> = MutableStateFlow(null)
