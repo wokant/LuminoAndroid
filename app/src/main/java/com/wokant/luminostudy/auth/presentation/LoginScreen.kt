@@ -219,7 +219,7 @@ fun LoginScreen(viewModel: LoginViewModel) {
                 }
                 state.logoutMessage?.let { message ->
                     Spacer(Modifier.height(10.dp))
-                    Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                    LogoutNotice(message)
                 }
 
                 Spacer(Modifier.height(20.dp))

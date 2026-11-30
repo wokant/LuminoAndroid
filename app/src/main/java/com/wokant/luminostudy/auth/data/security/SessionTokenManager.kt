@@ -37,7 +37,8 @@ class SessionTokenManager @Inject constructor(
     }
 
     /** Called only by OkHttp's Authenticator on its worker thread, never on the UI thread. */
-    fun refreshBlocking(failedAuthorization: String?): String? = synchronized(lock) {
+    fun refreshBlocking(failedAuthorization: String?, expectedGeneration: Long? = null): String? = synchronized(lock) {
+        if (expectedGeneration != null && sessionGeneration != expectedGeneration) return@synchronized null
         val currentAccess = accessToken ?: return@synchronized null
         val failedToken = failedAuthorization?.removePrefix("Bearer ")
         if (failedToken != currentAccess) return@synchronized currentAccess

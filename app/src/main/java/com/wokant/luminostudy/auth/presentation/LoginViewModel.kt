@@ -3,6 +3,7 @@ package com.wokant.luminostudy.auth.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wokant.luminostudy.auth.domain.AuthRepository
+import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.network.ApiFailure
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -21,7 +22,7 @@ data class LoginUiState(
     val message: String? = null,
     val isError: Boolean = false,
     val recoveryMessageVisible: Boolean = false,
-    val logoutMessage: String? = null,
+    val logoutMessage: LogoutUiMessage? = null,
     val isInitialized: Boolean = false,
     val canRetryRestore: Boolean = false
 )
@@ -118,9 +119,15 @@ class LoginViewModel @Inject constructor(private val repository: AuthRepository)
 
     fun logout() {
         viewModelScope.launch {
-            val remoteRevoked = repository.logout()
+            val outcome = repository.logout()
             mutableState.value = mutableState.value.copy(
-                logoutMessage = if (remoteRevoked) null else "Se cerró la sesión en este dispositivo; el servidor no confirmó la revocación."
+                logoutMessage = when (outcome) {
+                    LogoutOutcome.REMOTE_REVOCATION_CONFIRMED -> null
+                    LogoutOutcome.LOCAL_LOGOUT_REVOCATION_PENDING -> LogoutUiMessage.REVOCATION_PENDING
+                    LogoutOutcome.SESSION_PRESERVED_REVOCATION_NOT_QUEUED -> LogoutUiMessage.SESSION_PRESERVED
+                    LogoutOutcome.LOCAL_LOGOUT_REMOTE_REVOCATION_UNAVAILABLE -> LogoutUiMessage.REMOTE_REVOCATION_UNAVAILABLE
+                    LogoutOutcome.NO_ACTIVE_SESSION -> null
+                }
             )
         }
     }
@@ -129,7 +136,7 @@ class LoginViewModel @Inject constructor(private val repository: AuthRepository)
         viewModelScope.launch {
             val remoteRevoked = repository.logoutAll()
             mutableState.value = mutableState.value.copy(
-                logoutMessage = if (remoteRevoked) null else "Se cerró la sesión en este dispositivo; el servidor no confirmó la revocación."
+                logoutMessage = if (remoteRevoked) null else LogoutUiMessage.LOGOUT_ALL_UNCONFIRMED
             )
         }
     }

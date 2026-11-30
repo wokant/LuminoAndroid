@@ -4,7 +4,12 @@ import com.wokant.luminostudy.auth.data.remote.AuthMeResponseDto
 import com.wokant.luminostudy.auth.data.remote.SessionMembershipDto
 import com.wokant.luminostudy.auth.data.remote.SessionRoleDto
 import com.wokant.luminostudy.auth.data.remote.SessionSchoolDto
+import com.wokant.luminostudy.auth.domain.AuthRepository
+import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.domain.model.MobileRole
+import com.wokant.luminostudy.auth.domain.model.SessionUser
+import com.wokant.luminostudy.auth.presentation.LoginViewModel
+import com.wokant.luminostudy.auth.presentation.LogoutUiMessage
 import com.wokant.luminostudy.auth.domain.model.toDomainSessionUser
 import com.wokant.luminostudy.auth.presentation.LoginInputError
 import com.wokant.luminostudy.auth.presentation.LoginInputValidator
@@ -13,10 +18,37 @@ import com.wokant.luminostudy.auth.presentation.requiresPendingSessionRetry
 import com.wokant.luminostudy.auth.presentation.toLoginUiMessage
 import com.wokant.luminostudy.network.ApiFailure
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
 import org.junit.Test
 import java.net.SocketTimeoutException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class LoginViewModelTest {
+    @get:Rule val mainDispatcher = MainDispatcherRule()
+
+    @Test
+    fun logoutNoticeDistinguishesUnavailableRevocationFromNoActiveSession() = runTest(mainDispatcher.dispatcher) {
+        val repository = FakeLogoutRepository()
+        val viewModel = LoginViewModel(repository)
+        advanceUntilIdle()
+
+        repository.logoutOutcome = LogoutOutcome.LOCAL_LOGOUT_REMOTE_REVOCATION_UNAVAILABLE
+        viewModel.logout()
+        advanceUntilIdle()
+        assertEquals(LogoutUiMessage.REMOTE_REVOCATION_UNAVAILABLE, viewModel.state.value.logoutMessage)
+
+        repository.logoutOutcome = LogoutOutcome.NO_ACTIVE_SESSION
+        viewModel.logout()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.logoutMessage)
+    }
+
     @Test
     fun validatesEmailAndPasswordLengthLocally() {
         assertEquals(LoginInputError.INVALID_EMAIL, LoginInputValidator.validate("bad-email", "correct-horse-123"))
@@ -101,4 +133,14 @@ class LoginViewModelTest {
             SessionRoleDto(role, if (secondSchool && index == roles.lastIndex) "second-school" else "school-id")
         }
     )
+
+    private class FakeLogoutRepository : AuthRepository {
+        override val session: StateFlow<SessionUser?> = MutableStateFlow(null)
+        var logoutOutcome: LogoutOutcome = LogoutOutcome.NO_ACTIVE_SESSION
+        override suspend fun login(email: String, password: String): SessionUser = error("unused")
+        override suspend fun restoreSession(): SessionUser? = null
+        override suspend fun refreshProfile(): SessionUser = error("unused")
+        override suspend fun logout(): LogoutOutcome = logoutOutcome
+        override suspend fun logoutAll(): Boolean = true
+    }
 }

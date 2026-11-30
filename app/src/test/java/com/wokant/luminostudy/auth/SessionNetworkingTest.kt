@@ -5,11 +5,13 @@ import com.wokant.luminostudy.auth.data.remote.SessionApi
 import com.wokant.luminostudy.auth.data.repository.AuthRepositoryImpl
 import com.wokant.luminostudy.auth.data.security.RefreshTokenStore
 import com.wokant.luminostudy.auth.data.security.PendingMobileLogoutRevoker
+import com.wokant.luminostudy.auth.data.security.RevocationOutcome
 import com.wokant.luminostudy.auth.data.security.SessionTokenManager
 import com.wokant.luminostudy.auth.domain.MobileContextStore
 import com.wokant.luminostudy.auth.domain.model.MobileContext
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SessionUser
+import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.network.ApiFailure
 import com.wokant.luminostudy.network.SessionRefreshUnavailableException
 import com.wokant.luminostudy.network.AuthTokenInterceptor
@@ -40,6 +42,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicBoolean
 
 class SessionNetworkingTest {
     private val server = MockWebServer()
@@ -310,7 +313,7 @@ class SessionNetworkingTest {
         tokenManager.install("access-for-logout", "refresh-for-logout")
         server.enqueue(MockResponse().setResponseCode(204))
 
-        assertTrue(repository().logout())
+        assertEquals(LogoutOutcome.REMOTE_REVOCATION_CONFIRMED, repository().logout())
 
         val request = server.takeRequest()
         assertEquals("POST", request.method)
@@ -324,16 +327,118 @@ class SessionNetworkingTest {
     @Test
     fun logoutAllClearsLocallyAndSendsNoRequestBody() = runBlocking {
         tokenManager.install("access-for-logout-all", "refresh-for-logout-all")
+        server.enqueue(refreshResponse("rotated-access", "rotated-refresh"))
         server.enqueue(MockResponse().setResponseCode(204))
 
         assertTrue(repository().logoutAll())
 
+        val refreshRequest = server.takeRequest()
+        assertEquals("/api/v1/auth/refresh", refreshRequest.path)
+        assertTrue(refreshRequest.body.readUtf8().contains("refresh-for-logout-all"))
         val request = server.takeRequest()
         assertEquals("/api/v1/auth/logout-all", request.path)
-        assertEquals("Bearer access-for-logout-all", request.getHeader("Authorization"))
+        assertEquals("Bearer rotated-access", request.getHeader("Authorization"))
         assertEquals(0, request.body.size)
         assertNull(tokenManager.currentAccessToken())
         assertNull(store.read())
+    }
+
+    @Test
+    fun logoutAllFallsBackToCapturedAccessWhenRefreshIsRejected() = runBlocking {
+        val contextStore = InMemoryMobileContextStore()
+        val repository = repository(contextStore)
+
+        listOf(204, 401).forEachIndexed { index, logoutAllResponse ->
+            val userId = "synthetic-user-$index"
+            val schoolId = "school-$index"
+            val accessToken = "expired-access-$index"
+            val refreshToken = "revoked-refresh-$index"
+            server.enqueue(loginResponse(accessToken, refreshToken))
+            server.enqueue(MockResponse().setResponseCode(200).setBody(profile(userId, "a$index@example.test", schoolId)))
+            server.enqueue(MockResponse().setResponseCode(401))
+            server.enqueue(MockResponse().setResponseCode(logoutAllResponse))
+
+            val activeProfile = repository.login("a$index@example.test", "synthetic-password")
+            contextStore.write(activeProfile.id, MobileContext(schoolId, MobileRole.STUDENT))
+            assertEquals("/api/v1/auth/mobile/login", server.takeRequest().path)
+            assertEquals("/api/v1/auth/me", server.takeRequest().path)
+
+            assertEquals(logoutAllResponse == 204, repository.logoutAll())
+
+            val refreshRequest = server.takeRequest()
+            assertEquals("/api/v1/auth/refresh", refreshRequest.path)
+            assertTrue(refreshRequest.body.readUtf8().contains(refreshToken))
+            val logoutAllRequest = server.takeRequest()
+            assertEquals("/api/v1/auth/logout-all", logoutAllRequest.path)
+            assertEquals("Bearer $accessToken", logoutAllRequest.getHeader("Authorization"))
+            assertEquals(0, logoutAllRequest.body.size)
+            assertNull("profile must be cleared when logout-all returns $logoutAllResponse", repository.session.value)
+            assertNull("context must be cleared when logout-all returns $logoutAllResponse", contextStore.read(userId))
+            assertNull(tokenManager.currentAccessToken())
+            assertNull(tokenManager.currentRefreshToken())
+            assertNull(store.read())
+        }
+    }
+
+    @Test
+    fun loginWaitsUntilLogoutAllTransitionFinishesAndKeepsNewSession() {
+        val logoutAllEntered = CountDownLatch(1)
+        val releaseLogoutAll = CountDownLatch(1)
+        val loginEntered = CountDownLatch(1)
+        val logoutAllCompleted = AtomicBoolean(false)
+        val loginObservedLogoutCompletion = AtomicBoolean(false)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/v1/auth/refresh" -> refreshResponse("access-a-refreshed", "refresh-a-rotated")
+                "/api/v1/auth/logout-all" -> {
+                    logoutAllEntered.countDown()
+                    if (!releaseLogoutAll.await(5, TimeUnit.SECONDS)) {
+                        MockResponse().setResponseCode(504)
+                    } else {
+                        logoutAllCompleted.set(true)
+                        MockResponse().setResponseCode(204)
+                    }
+                }
+                "/api/v1/auth/mobile/login" -> {
+                    loginObservedLogoutCompletion.set(logoutAllCompleted.get())
+                    loginEntered.countDown()
+                    loginResponse("access-b", "refresh-b")
+                }
+                "/api/v1/auth/me" -> MockResponse().setResponseCode(200)
+                    .setBody(profile("user-b", "account-b@example.test", "school-b", "TEACHER"))
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        tokenManager.install("access-a", "refresh-a")
+        val repository = repository()
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val pendingLogout = executor.submit<Boolean> { runBlocking { repository.logoutAll() } }
+            assertTrue("logout-all request did not start", logoutAllEntered.await(5, TimeUnit.SECONDS))
+
+            val pendingLogin = executor.submit<SessionUser> {
+                runBlocking { repository.login("account-b@example.test", "synthetic-password") }
+            }
+            assertFalse("account B login began before account A logout-all completed", loginEntered.await(200, TimeUnit.MILLISECONDS))
+
+            releaseLogoutAll.countDown()
+            assertTrue("account A logout-all failed", pendingLogout.get(5, TimeUnit.SECONDS))
+            val accountB = pendingLogin.get(5, TimeUnit.SECONDS)
+
+            assertTrue(loginObservedLogoutCompletion.get())
+            assertEquals("user-b", accountB.id)
+            assertEquals(accountB, repository.session.value)
+            assertEquals("access-b", tokenManager.currentAccessToken())
+            assertEquals("refresh-b", tokenManager.currentRefreshToken())
+            assertEquals("/api/v1/auth/refresh", server.takeRequest().path)
+            assertEquals("/api/v1/auth/logout-all", server.takeRequest().path)
+            assertEquals("/api/v1/auth/mobile/login", server.takeRequest().path)
+            assertEquals("/api/v1/auth/me", server.takeRequest().path)
+            assertEquals("only A received logout-all", 4, server.requestCount)
+        } finally {
+            releaseLogoutAll.countDown()
+            executor.shutdownNow()
+        }
     }
 
     @Test
@@ -353,7 +458,7 @@ class SessionNetworkingTest {
             }
             assertTrue("/auth/me A did not start", profileEntered.await(5, TimeUnit.SECONDS))
 
-            assertTrue(runBlocking { repository.logout() })
+            assertEquals(LogoutOutcome.REMOTE_REVOCATION_CONFIRMED, runBlocking { repository.logout() })
             releaseProfile.countDown()
             val staleResult = pendingProfile.get(5, TimeUnit.SECONDS)
 
@@ -385,7 +490,7 @@ class SessionNetworkingTest {
             }
             assertTrue("/auth/me A did not start", profileEntered.await(5, TimeUnit.SECONDS))
 
-            assertTrue(runBlocking { repository.logout() })
+            assertEquals(LogoutOutcome.REMOTE_REVOCATION_CONFIRMED, runBlocking { repository.logout() })
             val accountB = runBlocking { repository.login("account-b@example.test", "synthetic-password") }
             contextStore.write(accountB.id, MobileContext("school-b", MobileRole.TEACHER))
             assertEquals("user-b", accountB.id)
@@ -431,16 +536,127 @@ class SessionNetworkingTest {
         tokenManager.install("access-offline", "refresh-offline")
         logoutRevoker.online = false
 
-        assertFalse(repository().logout())
+        assertEquals(LogoutOutcome.LOCAL_LOGOUT_REVOCATION_PENDING, repository().logout())
 
         assertEquals(0, server.requestCount)
         assertNull(tokenManager.currentAccessToken())
         assertNull(store.read())
         assertEquals(listOf("refresh-offline"), logoutRevoker.pendingTokens)
 
+        tokenManager.install("access-new-session", "refresh-new-session")
         logoutRevoker.online = true
         logoutRevoker.retryPending()
         assertTrue("Pending count=${logoutRevoker.pendingTokens.size}", logoutRevoker.pendingTokens.isEmpty())
+        assertEquals("access-new-session", tokenManager.currentAccessToken())
+        assertEquals("refresh-new-session", tokenManager.currentRefreshToken())
+    }
+
+    @Test
+    fun logoutPreservesActiveCredentialsAndContextWhenQueuePersistenceFails() = runBlocking {
+        val contextStore = InMemoryMobileContextStore()
+        server.enqueue(loginResponse("access-preserved", "refresh-preserved"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(profile("synthetic-user", "a@example.test", "school-a")))
+        val repository = repository(contextStore)
+        val profile = repository.login("a@example.test", "synthetic-password")
+        contextStore.write(profile.id, MobileContext("school-a", MobileRole.STUDENT))
+        logoutRevoker.persistAllowed = false
+
+        assertEquals(LogoutOutcome.SESSION_PRESERVED_REVOCATION_NOT_QUEUED, repository.logout())
+
+        assertEquals("access-preserved", tokenManager.currentAccessToken())
+        assertEquals("refresh-preserved", tokenManager.currentRefreshToken())
+        assertEquals(profile, repository.session.value)
+        assertEquals(
+            MobileContext("school-a", MobileRole.STUDENT),
+            contextStore.read(profile.id)
+        )
+        assertTrue(logoutRevoker.pendingTokens.isEmpty())
+        assertEquals("failed queue must not send mobile logout", 2, server.requestCount)
+    }
+
+    @Test
+    fun missingRefreshClearsActiveLocalSessionAndReportsRemoteRevocationUnavailable() = runBlocking {
+        val contextStore = InMemoryMobileContextStore()
+        server.enqueue(loginResponse("access-without-refresh", "refresh-to-remove"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(profile("synthetic-user", "a@example.test", "school-a")))
+        val repository = repository(contextStore)
+        val profile = repository.login("a@example.test", "synthetic-password")
+        contextStore.write(profile.id, MobileContext("school-a", MobileRole.STUDENT))
+        store.clear()
+
+        assertEquals(LogoutOutcome.LOCAL_LOGOUT_REMOTE_REVOCATION_UNAVAILABLE, repository.logout())
+
+        assertNull(tokenManager.currentAccessToken())
+        assertNull(tokenManager.currentRefreshToken())
+        assertNull(repository.session.value)
+        assertNull(contextStore.read(profile.id))
+        assertTrue(logoutRevoker.pendingTokens.isEmpty())
+        assertEquals("missing refresh must not send mobile logout", 2, server.requestCount)
+    }
+
+    @Test
+    fun logoutWithNoActiveSessionDoesNotCallRemoteRevocation() = runBlocking {
+        assertEquals(LogoutOutcome.NO_ACTIVE_SESSION, repository().logout())
+
+        assertEquals(0, server.requestCount)
+        assertNull(tokenManager.currentAccessToken())
+        assertNull(store.read())
+    }
+
+    @Test
+    fun logoutWaitsForLogoutAllSuccessOrFailureAndCannotLeaveStaleSession() {
+        assertLogoutSerializesAfterLogoutAll(responseCode = 204, expectedLogoutAll = true)
+        assertLogoutSerializesAfterLogoutAll(responseCode = 500, expectedLogoutAll = false)
+    }
+
+    private fun assertLogoutSerializesAfterLogoutAll(responseCode: Int, expectedLogoutAll: Boolean) {
+        val contextStore = InMemoryMobileContextStore()
+        val initialRequestCount = server.requestCount
+        val logoutAllEntered = CountDownLatch(1)
+        val releaseLogoutAll = CountDownLatch(1)
+        val mobileLogoutCount = AtomicInteger()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/v1/auth/mobile/login" -> loginResponse("access-a", "refresh-a")
+                "/api/v1/auth/me" -> profileResponse("user-a", "a@example.test", "school-a")
+                "/api/v1/auth/refresh" -> refreshResponse("access-a-rotated", "refresh-a-rotated")
+                "/api/v1/auth/logout-all" -> {
+                    logoutAllEntered.countDown()
+                    if (!releaseLogoutAll.await(5, TimeUnit.SECONDS)) MockResponse().setResponseCode(504)
+                    else MockResponse().setResponseCode(responseCode)
+                }
+                "/api/v1/auth/mobile/logout" -> {
+                    mobileLogoutCount.incrementAndGet()
+                    MockResponse().setResponseCode(204)
+                }
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        val repository = repository(contextStore)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val profile = runBlocking { repository.login("a@example.test", "synthetic-password") }
+            contextStore.write(profile.id, MobileContext("school-a", MobileRole.STUDENT))
+            val logoutAll = executor.submit<Boolean> { runBlocking { repository.logoutAll() } }
+            assertTrue("logout-all did not reach server", logoutAllEntered.await(5, TimeUnit.SECONDS))
+
+            val logout = executor.submit<LogoutOutcome> { runBlocking { repository.logout() } }
+            assertFalse("individual logout must wait for logout-all", logout.isDone)
+            releaseLogoutAll.countDown()
+
+            assertEquals(expectedLogoutAll, logoutAll.get(5, TimeUnit.SECONDS))
+            assertEquals(LogoutOutcome.NO_ACTIVE_SESSION, logout.get(5, TimeUnit.SECONDS))
+            assertEquals(0, mobileLogoutCount.get())
+            assertEquals("user-a", profile.id)
+            assertNull(repository.session.value)
+            assertNull(tokenManager.currentAccessToken())
+            assertNull(tokenManager.currentRefreshToken())
+            assertNull(contextStore.read(profile.id))
+            assertEquals(initialRequestCount + 4, server.requestCount)
+        } finally {
+            releaseLogoutAll.countDown()
+            executor.shutdownNow()
+        }
     }
 
     @Test
@@ -448,7 +664,7 @@ class SessionNetworkingTest {
         tokenManager.install("expired-access", "refresh-expired-access")
         server.enqueue(MockResponse().setResponseCode(204))
 
-        assertTrue(repository().logout())
+        assertEquals(LogoutOutcome.REMOTE_REVOCATION_CONFIRMED, repository().logout())
 
         val request = server.takeRequest()
         assertEquals("/api/v1/auth/mobile/logout", request.path)
@@ -461,7 +677,7 @@ class SessionNetworkingTest {
     fun pendingLogoutForPreviousSessionNeverReplacesOrAuthenticatesNextSession() = runBlocking {
         tokenManager.install("old-access", "old-session-refresh")
         logoutRevoker.online = false
-        assertFalse(repository().logout())
+        assertEquals(LogoutOutcome.LOCAL_LOGOUT_REVOCATION_PENDING, repository().logout())
 
         tokenManager.install("new-access", "new-session-refresh")
         logoutRevoker.online = true
@@ -633,13 +849,19 @@ class SessionNetworkingTest {
     private class TestPendingMobileLogoutRevoker(private val api: AuthApi) : PendingMobileLogoutRevoker {
         val pendingTokens = mutableListOf<String>()
         var online = true
+        var persistAllowed = true
 
-        override suspend fun revoke(refreshToken: String): Boolean {
+        override suspend fun revoke(refreshToken: String, onPersisted: () -> Unit): RevocationOutcome {
+            if (!persistAllowed) return RevocationOutcome.NOT_QUEUED
             if (refreshToken !in pendingTokens) pendingTokens += refreshToken
-            if (!online) return false
+            onPersisted()
+            if (!online) return RevocationOutcome.QUEUED_PENDING
             val response = runCatching { api.mobileLogout(com.wokant.luminostudy.auth.data.remote.RefreshRequestDto(refreshToken)) }.getOrNull()
-            if (response?.isSuccessful == true) pendingTokens.remove(refreshToken)
-            return response?.isSuccessful == true
+            if (response?.code() == 204) {
+                pendingTokens.remove(refreshToken)
+                return RevocationOutcome.REMOTE_CONFIRMED
+            }
+            return RevocationOutcome.QUEUED_PENDING
         }
 
         override suspend fun retryPending() {

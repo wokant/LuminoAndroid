@@ -57,7 +57,7 @@ fun SessionScreen(user: SessionUser, viewModel: LoginViewModel) {
         ) { Text(stringResource(R.string.sign_out_all)) }
         state.logoutMessage?.let { message ->
             Spacer(Modifier.height(12.dp))
-            Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            LogoutNotice(message)
             TextButton(onClick = viewModel::dismissLogoutMessage) { Text(stringResource(R.string.dismiss)) }
         }
     }

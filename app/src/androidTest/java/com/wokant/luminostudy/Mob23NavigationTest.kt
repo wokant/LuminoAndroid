@@ -1,11 +1,20 @@
 package com.wokant.luminostudy
 
+import android.content.Context
+import android.content.res.Configuration
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.core.app.ApplicationProvider
 import com.wokant.luminostudy.app.LuminoStudyApp
 import com.wokant.luminostudy.auth.domain.AuthRepository
 import com.wokant.luminostudy.auth.domain.MobileContextStore
@@ -13,6 +22,7 @@ import com.wokant.luminostudy.auth.domain.model.MobileContext
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
+import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.presentation.LoginViewModel
 import com.wokant.luminostudy.auth.presentation.MobileContextViewModel
 import com.wokant.luminostudy.ui.theme.LuminoStudyTheme
@@ -22,10 +32,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.Locale
 
 @RunWith(AndroidJUnit4::class)
 class Mob23NavigationTest {
     @get:Rule val compose = createComposeRule()
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val spanishContext: Context by lazy {
+        val configuration = Configuration(context.resources.configuration).apply {
+            setLocale(Locale.forLanguageTag("es"))
+        }
+        context.createConfigurationContext(configuration)
+    }
 
     @Test
     fun restoredSessionNavigatesThroughInstitutionAndRoleIntoPortal() {
@@ -43,7 +61,7 @@ class Mob23NavigationTest {
         val loginViewModel = LoginViewModel(repository)
         val contextViewModel = MobileContextViewModel(repository, repository.contextStore)
 
-        compose.setContent {
+        setSpanishContent {
             LuminoStudyTheme { LuminoStudyApp(loginViewModel, contextViewModel) }
         }
 
@@ -56,26 +74,28 @@ class Mob23NavigationTest {
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("Selecciona tu espacio").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("Portal Estudiante").performClick()
+        compose.onNodeWithText("Estudiante").performClick()
 
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("La información académica autorizada se mostrará aquí.")
+            compose.onAllNodesWithText("El contenido autorizado de este espacio se integrará en fases posteriores.")
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("La información académica autorizada se mostrará aquí.").assertIsDisplayed()
+        compose.onNodeWithText("El contenido autorizado de este espacio se integrará en fases posteriores.").assertIsDisplayed()
         compose.onNodeWithText("Portal Estudiante").assertIsDisplayed()
 
-        compose.onNodeWithText("Cambiar portal").performClick()
+        compose.onNodeWithTag("portal-context-actions").performClick()
+        compose.onNodeWithTag("portal-action-change-profile").performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("Selecciona tu espacio").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("Portal Profesor").performClick()
+        compose.onNodeWithText("Profesor").performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("Portal Profesor").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Portal Profesor").assertIsDisplayed()
 
-        compose.onNodeWithText("Institución").performClick()
+        compose.onNodeWithTag("portal-context-actions").performClick()
+        compose.onNodeWithTag("portal-action-change-institution").performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("Selecciona tu institución").fetchSemanticsNodes().isNotEmpty()
         }
@@ -102,12 +122,23 @@ class Mob23NavigationTest {
             profileRefreshes += 1
             return restoredProfile
         }
-        override suspend fun logout(): Boolean {
+        override suspend fun logout(): LogoutOutcome {
             session.value = null
             contextStore.clear()
-            return true
+            return LogoutOutcome.REMOTE_REVOCATION_CONFIRMED
         }
-        override suspend fun logoutAll(): Boolean = logout()
+        override suspend fun logoutAll(): Boolean = true
+    }
+
+    private fun setSpanishContent(content: @Composable () -> Unit) {
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalContext provides spanishContext,
+                LocalConfiguration provides spanishContext.resources.configuration
+            ) {
+                content()
+            }
+        }
     }
 
     private class NavigationFakeContextStore : MobileContextStore {

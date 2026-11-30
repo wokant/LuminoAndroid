@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wokant.luminostudy.auth.domain.AuthRepository
+import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.auth.presentation.LoginScreen
 import com.wokant.luminostudy.auth.presentation.LoginViewModel
@@ -43,7 +44,7 @@ class LoginScreenTest {
         compose.setContent { LuminoStudyTheme(darkTheme = false) { LoginScreen(LoginViewModel(FakeAuthRepository())) } }
         compose.onNodeWithText("Correo electrónico").assertIsDisplayed()
         compose.waitForIdle()
-        saveScreenshot("mob22_login_light_final.png")
+        saveScreenshot("mob23-parity-login-light.png")
     }
 
     @Test
@@ -51,7 +52,7 @@ class LoginScreenTest {
         compose.setContent { LuminoStudyTheme(darkTheme = true) { LoginScreen(LoginViewModel(FakeAuthRepository())) } }
         compose.onNodeWithText("Correo electrónico").assertIsDisplayed()
         compose.waitForIdle()
-        saveScreenshot("mob22_login_dark_final.png")
+        saveScreenshot("mob23-parity-login-dark.png")
     }
 
     private fun saveScreenshot(fileName: String) {
@@ -59,7 +60,7 @@ class LoginScreenTest {
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/LuminoStudy")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/LuminoStudy-MOB.2.3-PARITY")
         }
         val uri = checkNotNull(context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
         val screenshot = compose.onRoot().captureToImage().asAndroidBitmap()
@@ -79,7 +80,7 @@ class LoginScreenTest {
         ).also { mutableSession.value = it }
         override suspend fun restoreSession(): SessionUser? = null
         override suspend fun refreshProfile(): SessionUser = checkNotNull(mutableSession.value)
-        override suspend fun logout(): Boolean { mutableSession.value = null; return true }
+        override suspend fun logout(): LogoutOutcome { mutableSession.value = null; return LogoutOutcome.REMOTE_REVOCATION_CONFIRMED }
         override suspend fun logoutAll(): Boolean { mutableSession.value = null; return true }
     }
 }

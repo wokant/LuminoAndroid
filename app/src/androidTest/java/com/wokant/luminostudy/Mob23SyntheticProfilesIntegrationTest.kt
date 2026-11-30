@@ -6,17 +6,21 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.wokant.luminostudy.auth.data.remote.AuthApi
 import com.wokant.luminostudy.auth.data.remote.ConfiguredAuthApi
 import com.wokant.luminostudy.auth.data.remote.ConfiguredSessionApi
+import com.wokant.luminostudy.auth.data.remote.RefreshRequestDto
 import com.wokant.luminostudy.auth.data.repository.AuthRepositoryImpl
 import com.wokant.luminostudy.auth.data.security.AndroidPendingMobileLogoutRevoker
 import com.wokant.luminostudy.auth.data.security.EncryptedPendingRevocationStore
 import com.wokant.luminostudy.auth.data.security.EncryptedRefreshTokenStore
 import com.wokant.luminostudy.auth.data.security.PreferencesMobileContextStore
 import com.wokant.luminostudy.auth.data.security.SessionTokenManager
+import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.network.AuthTokenInterceptor
 import com.wokant.luminostudy.network.ApiFailure
 import com.wokant.luminostudy.network.SessionAuthenticator
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -111,9 +115,20 @@ class Mob23SyntheticProfilesIntegrationTest {
             assertEquals("synthetic $accountType membership count", accountJson.getValue("institutions").jsonArray.size,
                 profile.memberships.size)
 
-            assertEquals("synthetic $accountType logout", true, repository.logout())
+            val refreshBeforeLogout = checkNotNull(tokenManager.currentRefreshToken())
+            val logoutOutcome = repository.logout()
+            assertEquals(
+                "synthetic $accountType logout must clear locally only after durable queueing",
+                true,
+                logoutOutcome != LogoutOutcome.SESSION_PRESERVED_REVOCATION_NOT_QUEUED
+            )
+            logoutRevoker.retryPending()
+            val refreshAfterLogout = withContext(Dispatchers.IO) {
+                authApi.refresh(RefreshRequestDto(refreshBeforeLogout)).execute()
+            }
+            assertEquals("synthetic $accountType refresh token revoked", 401, refreshAfterLogout.code())
             assertNull(tokenManager.currentRefreshToken())
-            results += "$accountType login=200 me=200 memberships=${profile.memberships.size} rolePairs=${actualRolePairs.size} logout=204"
+            results += "$accountType login=200 me=200 memberships=${profile.memberships.size} rolePairs=${actualRolePairs.size} logoutOutcome=$logoutOutcome remoteRevocation=401"
         }
         Log.i("MOB23_SMOKE", results.joinToString("; "))
     }

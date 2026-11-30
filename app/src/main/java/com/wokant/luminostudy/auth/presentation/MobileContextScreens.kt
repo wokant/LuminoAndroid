@@ -1,24 +1,35 @@
 package com.wokant.luminostudy.auth.presentation
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -36,13 +47,45 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role as SemanticsRole
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Assignment
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Business
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.HowToReg
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.Newspaper
+import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.PersonOff
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Settings
+import com.wokant.luminostudy.R
 import com.wokant.luminostudy.auth.domain.model.MobileContext
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
@@ -63,7 +106,7 @@ fun MobileContextLoadingScreen() {
         ) {
             CircularProgressIndicator()
             Spacer(Modifier.height(16.dp))
-            Text("Verificando tu acceso", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.context_verifying_access), style = MaterialTheme.typography.bodyLarge)
         }
     }
 }
@@ -80,48 +123,79 @@ fun InstitutionSelectionScreen(
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground
     ) {
-        Column(
+        LazyColumn(
             modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            LuminoLogo(Modifier.size(width = 78.dp, height = 62.dp))
-            Text("Selecciona tu institución", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(
-                "Solo aparecen instituciones vinculadas a tu cuenta.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text("${user.firstName} ${user.lastName}", style = MaterialTheme.typography.bodyMedium)
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
-                items(institutions, key = SchoolMembership::schoolId) { institution ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().height(72.dp).clickable(onClick = { onSelect(institution.schoolId) })
-                            .semantics(mergeDescendants = true) { },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text(institution.schoolName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    institution.roles.joinToString(" · ") { it.displayName() },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Text("›", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
+            item { LuminoLogo(Modifier.size(width = 88.dp, height = 70.dp)) }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(R.string.select_institution_title),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        stringResource(R.string.select_institution_description),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-            OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                Text("Cerrar sesión")
+            item {
+                Text(
+                    stringResource(R.string.profile_full_name, user.firstName, user.lastName),
+                    style = MaterialTheme.typography.bodyMedium
+                )
             }
+            items(institutions, key = SchoolMembership::schoolId) { institution ->
+                InstitutionOption(institution = institution, onSelect = { onSelect(institution.schoolId) })
+            }
+            item {
+                OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                    ContextGlyph(ContextIcon.SignOut, Modifier.size(20.dp), MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.sign_out), modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstitutionOption(institution: SchoolMembership, onSelect: () -> Unit) {
+    val androidContext = LocalContext.current
+    val roles = institution.roles.sortedBy(MobileRole::name)
+        .joinToString(" · ") { androidContext.getString(it.stringRes()) }
+    val accessLabel = stringResource(R.string.institution_option_accessibility, institution.schoolName, roles)
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(88.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(role = SemanticsRole.Button, onClick = onSelect)
+            .semantics(mergeDescendants = true) {
+                this.role = SemanticsRole.Button
+                contentDescription = accessLabel
+            },
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            IconBadge(ContextIcon.Institution)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    institution.schoolName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(roles, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            ContextGlyph(ContextIcon.Chevron, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -139,33 +213,86 @@ fun RoleSelectionScreen(
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 20.dp),
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 20.dp).testTag("role-selector-list"),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            LuminoLogo(Modifier.size(width = 78.dp, height = 62.dp))
-            Text("Selecciona tu espacio", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(institution.schoolName, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("${user.firstName} ${user.lastName}", style = MaterialTheme.typography.bodyMedium)
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
-                items(institution.roles.sortedBy(MobileRole::name)) { role ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth().height(64.dp).clickable(onClick = { onSelect(role) })
-                            .semantics(mergeDescendants = true) { },
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Portal ${role.displayName()}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+            item { LuminoLogo(Modifier.size(width = 88.dp, height = 70.dp)) }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(R.string.select_profile_title),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        institution.schoolName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        stringResource(R.string.select_profile_description),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-            OutlinedButton(onClick = onChangeInstitution, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                Text("Cambiar institución")
+            item {
+                Text(
+                    stringResource(R.string.profile_full_name, user.firstName, user.lastName),
+                    style = MaterialTheme.typography.bodyMedium
+                )
             }
-            TextButton(onClick = onLogout, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Cerrar sesión") }
+            items(institution.roles.sortedBy(MobileRole::name), key = MobileRole::name) { role ->
+                RoleOption(role = role, onSelect = { onSelect(role) })
+            }
+            item {
+                OutlinedButton(onClick = onChangeInstitution, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                    ContextGlyph(ContextIcon.Institution, Modifier.size(20.dp), MaterialTheme.colorScheme.primary)
+                    Text(stringResource(R.string.change_institution), modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+            item {
+                OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                    ContextGlyph(ContextIcon.SignOut, Modifier.size(20.dp), MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.sign_out), modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoleOption(role: MobileRole, onSelect: () -> Unit) {
+    val displayName = stringResource(role.stringRes())
+    val accessLabel = stringResource(R.string.role_option_accessibility, displayName.lowercase())
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(72.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(role = SemanticsRole.Button, onClick = onSelect)
+            .semantics(mergeDescendants = true) {
+                        this.role = SemanticsRole.Button
+                contentDescription = accessLabel
+            },
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            IconBadge(role.icon())
+            Text(
+                displayName,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            ContextGlyph(ContextIcon.Chevron, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -183,19 +310,25 @@ fun ContextUnavailableScreen(
         contentColor = MaterialTheme.colorScheme.onBackground
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+            modifier = Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("Acceso restringido", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            ContextGlyph(ContextIcon.AccessDenied, Modifier.size(44.dp), MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(16.dp))
+            Text(stringResource(R.string.context_access_restricted), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
             Text(message, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(24.dp))
             if (retryable) {
-                Button(onClick = onRetry, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Reintentar") }
+                Button(onClick = onRetry, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                    Text(stringResource(R.string.retry))
+                }
                 Spacer(Modifier.height(8.dp))
             }
-            OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Cerrar sesión") }
+            OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Text(stringResource(R.string.sign_out))
+            }
         }
     }
 }
@@ -203,14 +336,32 @@ fun ContextUnavailableScreen(
 @Composable
 fun NoAuthorizedContextScreen(onLogout: () -> Unit) {
     ContextUnavailableScreen(
-        message = "No hay una institución activa ni un perfil móvil autorizado para esta cuenta.",
+        message = stringResource(R.string.no_authorized_mobile_context),
         retryable = false,
         onRetry = {},
         onLogout = onLogout
     )
 }
 
-private data class PortalDestination(val label: String)
+private data class PortalDestination(
+    val label: Int,
+    val title: Int = label,
+    val icon: ContextIcon
+)
+
+private val HomeDestination = PortalDestination(R.string.nav_home, icon = ContextIcon.Home)
+private val ScheduleDestination = PortalDestination(R.string.nav_schedule, icon = ContextIcon.Calendar)
+private val SchedulesDestination = PortalDestination(R.string.nav_schedules, icon = ContextIcon.Calendar)
+private val SubjectsDestination = PortalDestination(R.string.nav_subjects, icon = ContextIcon.Subjects)
+private val TasksDestination = PortalDestination(R.string.nav_tasks, icon = ContextIcon.Tasks)
+private val GradesDestination = PortalDestination(R.string.nav_grades, icon = ContextIcon.Grades)
+private val TeacherGradesDestination = PortalDestination(
+    label = R.string.nav_teacher_grades_short,
+    title = R.string.nav_grades,
+    icon = ContextIcon.Grades
+)
+private val AttendanceDestination = PortalDestination(R.string.nav_attendance, icon = ContextIcon.Attendance)
+private val MoreDestination = PortalDestination(R.string.nav_more, icon = ContextIcon.More)
 
 @Composable
 fun RolePortalScreen(
@@ -223,33 +374,68 @@ fun RolePortalScreen(
 ) {
     val primaryDestinations = remember(context.role) {
         when (context.role) {
-            MobileRole.STUDENT -> listOf("Inicio", "Horario", "Asignaturas", "Tareas", "Más")
-            MobileRole.GUARDIAN -> listOf("Inicio", "Horarios", "Calificaciones", "Asistencia", "Más")
-            MobileRole.TEACHER -> listOf("Inicio", "Asignaturas", "Calificaciones", "Asistencia", "Más")
+            MobileRole.STUDENT -> listOf(HomeDestination, ScheduleDestination, SubjectsDestination, TasksDestination, MoreDestination)
+            MobileRole.GUARDIAN -> listOf(HomeDestination, SchedulesDestination, GradesDestination, AttendanceDestination, MoreDestination)
+            MobileRole.TEACHER -> listOf(HomeDestination, SubjectsDestination, TeacherGradesDestination, AttendanceDestination, MoreDestination)
         }
     }
     val moreDestinations = remember(context.role) {
         when (context.role) {
-            MobileRole.STUDENT -> listOf("Calificaciones", "Boletines", "Asistencia", "Mensajes", "Notificaciones", "Eventos", "Mi perfil", "Configuración")
-            MobileRole.GUARDIAN -> listOf("Estudiante", "Asignaturas", "Tareas", "Boletines", "Mensajes", "Eventos", "Noticias", "Notificaciones", "Tesorería", "Matrículas", "Documentos", "Mi perfil", "Configuración")
-            MobileRole.TEACHER -> listOf("Horario", "Mensajes", "Notificaciones", "Reportes académicos", "Eventos", "Ajustes")
+            MobileRole.STUDENT -> listOf(GradesDestination, destination(R.string.nav_report_cards, ContextIcon.Reports), AttendanceDestination,
+                destination(R.string.nav_messages, ContextIcon.Messages), destination(R.string.nav_notifications, ContextIcon.Notifications),
+                destination(R.string.nav_events, ContextIcon.Events), destination(R.string.nav_my_profile, ContextIcon.Profile),
+                destination(R.string.nav_settings, ContextIcon.Settings))
+            MobileRole.GUARDIAN -> listOf(destination(R.string.nav_student, ContextIcon.Student), SubjectsDestination, TasksDestination,
+                destination(R.string.nav_report_cards, ContextIcon.Reports), destination(R.string.nav_messages, ContextIcon.Messages),
+                destination(R.string.nav_events, ContextIcon.Events), destination(R.string.nav_news, ContextIcon.News),
+                destination(R.string.nav_notifications, ContextIcon.Notifications), destination(R.string.nav_treasury, ContextIcon.Treasury),
+                destination(R.string.nav_enrollments, ContextIcon.Enrollments), destination(R.string.nav_documents, ContextIcon.Documents),
+                destination(R.string.nav_my_profile, ContextIcon.Profile), destination(R.string.nav_settings, ContextIcon.Settings))
+            MobileRole.TEACHER -> listOf(ScheduleDestination, destination(R.string.nav_messages, ContextIcon.Messages),
+                destination(R.string.nav_notifications, ContextIcon.Notifications), destination(R.string.nav_academic_reports, ContextIcon.Reports),
+                destination(R.string.nav_events, ContextIcon.Events), destination(R.string.nav_settings, ContextIcon.Settings))
         }
     }
-    var currentDestination by remember(context) { mutableStateOf("Inicio") }
+    var currentDestination by remember(context) { mutableStateOf(HomeDestination) }
+    var showingMore by remember(context) { mutableStateOf(false) }
+    var menuExpanded by remember { mutableStateOf(false) }
     var showLogoutAllConfirmation by remember { mutableStateOf(false) }
+    val loginState by loginViewModel.state.collectAsState()
+    val roleName = stringResource(context.role.stringRes())
+    val actionsAccessibilityLabel = stringResource(R.string.portal_actions_accessibility, institution.schoolName)
+    val selectedDestination = if (showingMore || primaryDestinations.none { it.title == currentDestination.title }) {
+        MoreDestination
+    } else currentDestination
+
     Scaffold(
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding(),
+        containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             NavigationBar(
+                modifier = Modifier.testTag("portalNavigationBar"),
                 containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                tonalElevation = 0.dp
             ) {
                 primaryDestinations.forEach { destination ->
+                    val isSelected = destination.title == selectedDestination.title
                     NavigationBarItem(
-                        selected = currentDestination == destination,
+                        selected = isSelected,
                         onClick = {
-                            if (destination == "Más") currentDestination = "Más" else currentDestination = destination
+                            if (destination == MoreDestination) {
+                                showingMore = true
+                            } else {
+                                currentDestination = destination
+                                showingMore = false
+                            }
                         },
-                        icon = {},
+                        icon = {
+                            ContextGlyph(
+                                destination.icon,
+                                Modifier.size(24.dp),
+                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = MaterialTheme.colorScheme.primary,
                             selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -259,27 +445,81 @@ fun RolePortalScreen(
                         ),
                         label = {
                             Text(
-                                text = destination,
+                                stringResource(destination.label),
                                 maxLines = 2,
                                 softWrap = true,
                                 textAlign = TextAlign.Center,
-                                fontSize = 11.sp,
-                                lineHeight = 13.sp
+                                style = MaterialTheme.typography.labelSmall
                             )
                         },
-                        modifier = Modifier.semantics { selected = currentDestination == destination }
+                        modifier = Modifier.semantics { selected = isSelected }
                     )
                 }
             }
         }
     ) { contentPadding ->
         Column(
-            modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(contentPadding)
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            LuminoLogo(Modifier.size(width = 68.dp, height = 54.dp))
-            Text(currentDestination, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Spacer(Modifier.weight(1f))
+                Box {
+                    androidx.compose.material3.IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(48.dp).testTag("portal-context-actions").semantics {
+                            contentDescription = actionsAccessibilityLabel
+                        }
+                    ) {
+                        ContextGlyph(ContextIcon.Profile, Modifier.size(24.dp), MaterialTheme.colorScheme.primary)
+                    }
+                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        Text(
+                            stringResource(R.string.context_actions_heading),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.change_institution)) },
+                            leadingIcon = { ContextGlyph(ContextIcon.Institution, Modifier.size(20.dp), MaterialTheme.colorScheme.primary) },
+                            modifier = Modifier.testTag("portal-action-change-institution"),
+                            onClick = { menuExpanded = false; onChangeInstitution() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.change_profile)) },
+                            leadingIcon = { ContextGlyph(context.role.icon(), Modifier.size(20.dp), MaterialTheme.colorScheme.primary) },
+                            modifier = Modifier.testTag("portal-action-change-profile"),
+                            onClick = { menuExpanded = false; onChangeRole() }
+                        )
+                        HorizontalDivider()
+                        Text(
+                            stringResource(R.string.session_actions_heading),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.sign_out)) },
+                            leadingIcon = { ContextGlyph(ContextIcon.SignOut, Modifier.size(20.dp), MaterialTheme.colorScheme.error) },
+                            modifier = Modifier.testTag("portal-action-sign-out"),
+                            onClick = { menuExpanded = false; loginViewModel.logout() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.sign_out_all)) },
+                            leadingIcon = { ContextGlyph(ContextIcon.SignOutAll, Modifier.size(20.dp), MaterialTheme.colorScheme.error) },
+                            modifier = Modifier.testTag("portal-action-sign-out-all"),
+                            onClick = { menuExpanded = false; showLogoutAllConfirmation = true }
+                        )
+                    }
+                }
+            }
+
+            Text(stringResource(currentDestination.title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -287,34 +527,56 @@ fun RolePortalScreen(
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(institution.schoolName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text("Portal ${context.role.displayName()}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${user.firstName} ${user.lastName}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        stringResource(R.string.portal_role_format, roleName),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        stringResource(R.string.profile_full_name, user.firstName, user.lastName),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-            if (currentDestination == "Más") {
+
+            if (showingMore) {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
-                    items(moreDestinations, key = { it }) { destination ->
+                    items(moreDestinations, key = { it.title }) { destination ->
                         TextButton(
-                            onClick = { currentDestination = destination },
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
-                        ) { Text(destination, modifier = Modifier.fillMaxWidth()) }
+                            onClick = { currentDestination = destination; showingMore = false },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                ContextGlyph(destination.icon, Modifier.size(22.dp), MaterialTheme.colorScheme.primary)
+                                Text(stringResource(destination.label), modifier = Modifier.weight(1f).padding(start = 12.dp), textAlign = TextAlign.Start)
+                                ContextGlyph(ContextIcon.Chevron, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
             } else {
                 Card(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        modifier = Modifier.fillMaxWidth().padding(24.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(currentDestination, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                        ContextGlyph(currentDestination.icon, Modifier.size(36.dp), MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            stringResource(currentDestination.title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
+                        )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "La información académica autorizada se mostrará aquí.",
+                            stringResource(R.string.portal_placeholder_message),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -322,40 +584,99 @@ fun RolePortalScreen(
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = onChangeInstitution, modifier = Modifier.weight(1f).height(48.dp)) {
-                    Text("Institución", maxLines = 1, fontSize = 12.sp)
-                }
-                OutlinedButton(onClick = onChangeRole, modifier = Modifier.weight(1f).height(48.dp)) {
-                    Text("Cambiar portal", maxLines = 1, fontSize = 12.sp)
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = loginViewModel::logout, modifier = Modifier.weight(1f).height(48.dp)) { Text("Cerrar sesión") }
-                TextButton(onClick = { showLogoutAllConfirmation = true }, modifier = Modifier.weight(1f).height(48.dp)) {
-                    Text("Cerrar todas")
-                }
-            }
-            loginViewModel.state.collectAsState().value.logoutMessage?.let { message ->
-                Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+
+            loginState.logoutMessage?.let { message ->
+                LogoutNotice(message)
             }
         }
     }
     if (showLogoutAllConfirmation) {
         AlertDialog(
+            modifier = Modifier.testTag("logout-all-confirmation"),
             onDismissRequest = { showLogoutAllConfirmation = false },
-            title = { Text("Cerrar todas las sesiones") },
-            text = { Text("Esta acción revoca las sesiones activas de tu cuenta. ¿Deseas continuar?") },
+            title = { Text(stringResource(R.string.sign_out_all)) },
+            text = { Text(stringResource(R.string.sign_out_all_confirmation)) },
             confirmButton = {
-                TextButton(onClick = { showLogoutAllConfirmation = false; loginViewModel.logoutAll() }) { Text("Confirmar") }
+                TextButton(
+                    onClick = { showLogoutAllConfirmation = false; loginViewModel.logoutAll() },
+                    modifier = Modifier.testTag("confirm-sign-out-all")
+                ) {
+                    Text(stringResource(R.string.confirm))
+                }
             },
-            dismissButton = { TextButton(onClick = { showLogoutAllConfirmation = false }) { Text("Cancelar") } }
+            dismissButton = {
+                TextButton(onClick = { showLogoutAllConfirmation = false }) { Text(stringResource(R.string.cancel)) }
+            }
         )
     }
 }
 
-private fun MobileRole.displayName(): String = when (this) {
-    MobileRole.STUDENT -> "Estudiante"
-    MobileRole.GUARDIAN -> "Acudiente"
-    MobileRole.TEACHER -> "Profesor"
+private fun destination(label: Int, icon: ContextIcon) = PortalDestination(label = label, icon = icon)
+
+private fun MobileRole.stringRes(): Int = when (this) {
+    MobileRole.STUDENT -> R.string.profile_student
+    MobileRole.GUARDIAN -> R.string.profile_guardian
+    MobileRole.TEACHER -> R.string.profile_teacher
+}
+
+private fun MobileRole.icon(): ContextIcon = when (this) {
+    MobileRole.STUDENT -> ContextIcon.Student
+    MobileRole.GUARDIAN -> ContextIcon.Guardian
+    MobileRole.TEACHER -> ContextIcon.Teacher
+}
+
+@Composable
+private fun IconBadge(icon: ContextIcon) {
+    Surface(
+        modifier = Modifier.size(48.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
+        contentColor = MaterialTheme.colorScheme.secondary
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            ContextGlyph(icon, Modifier.size(26.dp), MaterialTheme.colorScheme.secondary)
+        }
+    }
+}
+
+private enum class ContextIcon {
+    Institution, Student, Guardian, Teacher, Home, Calendar, Subjects, Tasks, Grades, Attendance, More,
+    Reports, Messages, Notifications, Events, Profile, Settings, News, Treasury, Enrollments, Documents,
+    SignOut, SignOutAll, Chevron, AccessDenied
+}
+
+@Composable
+private fun ContextGlyph(
+    icon: ContextIcon,
+    modifier: Modifier = Modifier,
+    tint: Color = MaterialTheme.colorScheme.primary
+) {
+    Icon(imageVector = icon.imageVector(), contentDescription = null, modifier = modifier, tint = tint)
+}
+
+private fun ContextIcon.imageVector(): ImageVector = when (this) {
+    ContextIcon.Institution -> Icons.Outlined.Business
+    ContextIcon.Student -> Icons.Outlined.School
+    ContextIcon.Guardian -> Icons.Outlined.People
+    ContextIcon.Teacher -> Icons.Outlined.AccountCircle
+    ContextIcon.Home -> Icons.Outlined.Home
+    ContextIcon.Calendar -> Icons.Outlined.CalendarMonth
+    ContextIcon.Subjects -> Icons.AutoMirrored.Outlined.MenuBook
+    ContextIcon.Tasks -> Icons.AutoMirrored.Outlined.Assignment
+    ContextIcon.Grades -> Icons.Outlined.BarChart
+    ContextIcon.Attendance -> Icons.Outlined.CheckCircle
+    ContextIcon.More -> Icons.Outlined.MoreHoriz
+    ContextIcon.Reports -> Icons.Outlined.Assessment
+    ContextIcon.Messages -> Icons.Outlined.ChatBubbleOutline
+    ContextIcon.Notifications -> Icons.Outlined.NotificationsNone
+    ContextIcon.Events -> Icons.Outlined.Event
+    ContextIcon.Profile -> Icons.Outlined.AccountCircle
+    ContextIcon.Settings -> Icons.Outlined.Settings
+    ContextIcon.News -> Icons.Outlined.Newspaper
+    ContextIcon.Treasury -> Icons.Outlined.AccountBalanceWallet
+    ContextIcon.Enrollments -> Icons.Outlined.HowToReg
+    ContextIcon.Documents -> Icons.Outlined.Description
+    ContextIcon.SignOut, ContextIcon.SignOutAll -> Icons.AutoMirrored.Outlined.Logout
+    ContextIcon.Chevron -> Icons.Outlined.ChevronRight
+    ContextIcon.AccessDenied -> Icons.Outlined.PersonOff
 }

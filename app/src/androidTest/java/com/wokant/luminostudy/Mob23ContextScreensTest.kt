@@ -2,19 +2,28 @@ package com.wokant.luminostudy
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Bitmap
 import android.provider.MediaStore
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.Composable
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.wokant.luminostudy.auth.domain.AuthRepository
@@ -22,6 +31,7 @@ import com.wokant.luminostudy.auth.domain.model.MobileContext
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
+import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.presentation.InstitutionSelectionScreen
 import com.wokant.luminostudy.auth.presentation.LoginViewModel
 import com.wokant.luminostudy.auth.presentation.RolePortalScreen
@@ -33,11 +43,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.Locale
+import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class Mob23ContextScreensTest {
     @get:Rule val compose = createComposeRule()
     private val context: Context = ApplicationProvider.getApplicationContext()
+    private val spanishContext: Context by lazy {
+        val configuration = Configuration(context.resources.configuration).apply {
+            setLocale(Locale.forLanguageTag("es"))
+        }
+        context.createConfigurationContext(configuration)
+    }
 
     @Test
     fun institutionAndRoleSelectorsAreInteractiveAndCaptureBothThemes() {
@@ -48,7 +66,7 @@ class Mob23ContextScreensTest {
         val user = syntheticUser()
         val school = user.memberships.first()
 
-        compose.setContent {
+        setSpanishContent {
             LuminoStudyTheme(darkTheme = darkTheme) {
                 when (activeScreen) {
                     SelectorScreen.INSTITUTIONS -> InstitutionSelectionScreen(user, user.memberships, { selectedSchool = it }, {})
@@ -64,12 +82,12 @@ class Mob23ContextScreensTest {
             compose.onNodeWithText("Escuela Norte").assertIsDisplayed()
             compose.waitForIdle()
             saveScreenshot(
-                "mob23-institutions-${if (dark) "dark" else "light"}.png",
+                "mob23-parity-institutions-${if (dark) "dark" else "light"}.png",
                 if (dark) Color.rgb(16, 23, 34) else Color.rgb(247, 249, 252)
             )
-            compose.onNodeWithText("Escuela Norte").performClick()
-            compose.waitForIdle()
         }
+        compose.onNodeWithText("Escuela Norte").performClick()
+        compose.waitForIdle()
         assertEquals(school.schoolId, selectedSchool)
 
         for (dark in listOf(false, true)) {
@@ -77,15 +95,17 @@ class Mob23ContextScreensTest {
             activeScreen = SelectorScreen.ROLES
             compose.waitForIdle()
             compose.onNodeWithText("Selecciona tu espacio").assertIsDisplayed()
-            compose.onNodeWithText("Portal Estudiante").assertIsDisplayed()
+            compose.onNodeWithText("Solo puedes entrar con un perfil móvil autorizado.").assertIsDisplayed()
+            compose.onNodeWithText("Estudiante").assertIsDisplayed()
+            compose.onNodeWithTag("role-selector-list").performScrollToIndex(0)
             compose.waitForIdle()
             saveScreenshot(
-                "mob23-roles-${if (dark) "dark" else "light"}.png",
+                "mob23-parity-roles-${if (dark) "dark" else "light"}.png",
                 if (dark) Color.rgb(16, 23, 34) else Color.rgb(247, 249, 252)
             )
-            compose.onNodeWithText("Portal Estudiante").performClick()
-            compose.waitForIdle()
         }
+        compose.onNodeWithText("Estudiante").performClick()
+        compose.waitForIdle()
         assertEquals(MobileRole.STUDENT, selectedRole)
     }
 
@@ -97,7 +117,7 @@ class Mob23ContextScreensTest {
         var darkTheme by mutableStateOf(false)
         var activeRole by mutableStateOf(MobileRole.STUDENT)
 
-        compose.setContent {
+        setSpanishContent {
             LuminoStudyTheme(darkTheme = darkTheme) {
                 RolePortalScreen(
                     user = user,
@@ -115,11 +135,12 @@ class Mob23ContextScreensTest {
                 activeRole = role
                 compose.waitForIdle()
                 compose.onNodeWithText("Portal ${role.localized()}").assertIsDisplayed()
-                compose.onNodeWithText("La información académica autorizada se mostrará aquí.").assertIsDisplayed()
+                compose.onNodeWithText("El contenido autorizado de este espacio se integrará en fases posteriores.").assertIsDisplayed()
                 compose.waitForIdle()
                 saveScreenshot(
-                    "mob23-portal-${role.name.lowercase()}-${if (dark) "dark" else "light"}.png",
-                    if (dark) Color.rgb(16, 23, 34) else Color.rgb(247, 249, 252)
+                    "mob23-parity-portal-${role.name.lowercase()}-${if (dark) "dark" else "light"}.png",
+                    if (dark) Color.rgb(16, 23, 34) else Color.rgb(247, 249, 252),
+                    if (dark) Color.rgb(24, 34, 48) else Color.WHITE
                 )
             }
         }
@@ -132,7 +153,7 @@ class Mob23ContextScreensTest {
         val loginViewModel = LoginViewModel(FakeAuthRepository())
         var darkTheme by mutableStateOf(false)
 
-        compose.setContent {
+        setSpanishContent {
             LuminoStudyTheme(darkTheme = darkTheme) {
                 RolePortalScreen(
                     user = user,
@@ -149,12 +170,59 @@ class Mob23ContextScreensTest {
             darkTheme = dark
             compose.waitForIdle()
             compose.onNodeWithText("Calificaciones").assertIsDisplayed()
-            saveScreenshot(
-                "mob23-portal-guardian-${if (dark) "dark" else "light"}.png",
-                expectedBackground = if (dark) Color.rgb(16, 23, 34) else Color.rgb(247, 249, 252),
-                expectedNavigationSurface = if (dark) Color.rgb(24, 34, 48) else Color.WHITE
+            val screenshot = compose.onRoot().captureToImage().asAndroidBitmap()
+            assertNavigationSurface(
+                expected = if (dark) Color.rgb(24, 34, 48) else Color.WHITE,
+                bitmap = screenshot
             )
+            screenshot.recycle()
         }
+    }
+
+    @Test
+    fun teacherUsesShortTabLabelAndFullGradesScreenTitle() {
+        val user = syntheticUser()
+        val school = user.memberships.first()
+        setSpanishContent {
+            LuminoStudyTheme {
+                RolePortalScreen(
+                    user = user,
+                    context = MobileContext(school.schoolId, MobileRole.TEACHER),
+                    institution = school,
+                    loginViewModel = LoginViewModel(FakeAuthRepository()),
+                    onChangeInstitution = {},
+                    onChangeRole = {}
+                )
+            }
+        }
+
+        compose.onNodeWithText("Notas").assertIsDisplayed().performClick()
+        compose.onAllNodesWithText("Calificaciones").assertCountEquals(2)
+    }
+
+    @Test
+    fun portalContextActionsAreGroupedInAccessibleMenuAndConfirmLogoutAll() {
+        val user = syntheticUser()
+        val school = user.memberships.first()
+        setSpanishContent {
+            LuminoStudyTheme {
+                RolePortalScreen(
+                    user = user,
+                    context = MobileContext(school.schoolId, MobileRole.TEACHER),
+                    institution = school,
+                    loginViewModel = LoginViewModel(FakeAuthRepository()),
+                    onChangeInstitution = {},
+                    onChangeRole = {}
+                )
+            }
+        }
+
+        compose.onNodeWithTag("portal-context-actions").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("portal-action-change-institution").assertIsDisplayed()
+        compose.onNodeWithTag("portal-action-change-profile").assertIsDisplayed()
+        compose.onNodeWithTag("portal-action-sign-out").assertIsDisplayed()
+        compose.onNodeWithTag("portal-action-sign-out-all").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("logout-all-confirmation").assertIsDisplayed()
     }
 
     private fun saveScreenshot(
@@ -162,22 +230,41 @@ class Mob23ContextScreensTest {
         expectedBackground: Int,
         expectedNavigationSurface: Int? = null
     ) {
+        val uniqueFileName = "${fileName.removeSuffix(".png")}-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.png"
         val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Images.Media.DISPLAY_NAME, uniqueFileName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/LuminoStudy-MOB.2.3")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/LuminoStudy-MOB.2.3-PARITY")
         }
         val uri = checkNotNull(context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         assertEquals("Unexpected root background for $fileName", expectedBackground, bitmap.getPixel(0, 0))
-        expectedNavigationSurface?.let { expected ->
-            assertEquals("Unexpected navigation bar surface for $fileName", expected, bitmap.getPixel(4, bitmap.height - 20))
-        }
+        expectedNavigationSurface?.let { assertNavigationSurface(it, bitmap, fileName) }
         context.contentResolver.openOutputStream(uri).use { output ->
             checkNotNull(output)
             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
         }
         bitmap.recycle()
+    }
+
+    private fun assertNavigationSurface(expected: Int, bitmap: Bitmap, label: String = "portal") {
+        val navigationBar = compose.onNodeWithTag("portalNavigationBar")
+        navigationBar.assertIsDisplayed()
+        val bounds = navigationBar.fetchSemanticsNode().boundsInRoot
+        val sampleX = bounds.center.x.toInt().coerceIn(0, bitmap.width - 1)
+        val sampleY = bounds.center.y.toInt().coerceIn(0, bitmap.height - 1)
+        assertEquals("Unexpected navigation bar surface for $label", expected, bitmap.getPixel(sampleX, sampleY))
+    }
+
+    private fun setSpanishContent(content: @Composable () -> Unit) {
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalContext provides spanishContext,
+                LocalConfiguration provides spanishContext.resources.configuration
+            ) {
+                content()
+            }
+        }
     }
 
     private fun syntheticUser() = SessionUser(
@@ -204,7 +291,7 @@ class Mob23ContextScreensTest {
         override suspend fun login(email: String, password: String): SessionUser = error("unused in screenshots")
         override suspend fun restoreSession(): SessionUser? = null
         override suspend fun refreshProfile(): SessionUser = error("unused in screenshots")
-        override suspend fun logout(): Boolean = true
+        override suspend fun logout(): LogoutOutcome = LogoutOutcome.REMOTE_REVOCATION_CONFIRMED
         override suspend fun logoutAll(): Boolean = true
     }
 }

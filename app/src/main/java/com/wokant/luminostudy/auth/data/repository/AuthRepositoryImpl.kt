@@ -6,20 +6,25 @@ import com.wokant.luminostudy.auth.data.remote.LoginRequestDto
 import com.wokant.luminostudy.auth.data.remote.SessionApi
 import com.wokant.luminostudy.auth.data.security.SessionTokenManager
 import com.wokant.luminostudy.auth.data.security.PendingMobileLogoutRevoker
+import com.wokant.luminostudy.auth.data.security.RevocationOutcome
 import com.wokant.luminostudy.auth.domain.AuthRepository
 import com.wokant.luminostudy.auth.domain.MobileContextStore
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
+import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.domain.model.toDomainSessionUser
 import com.wokant.luminostudy.network.ApiFailure
 import com.wokant.luminostudy.network.ApiErrorResponseDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import retrofit2.Response
 import kotlinx.serialization.json.Json
 import java.io.IOException
@@ -38,9 +43,10 @@ class AuthRepositoryImpl @Inject constructor(
     private val mutableSession = MutableStateFlow<SessionUser?>(null)
     override val session: StateFlow<SessionUser?> = mutableSession.asStateFlow()
     private val stateLock = Any()
+    private val authTransitionMutex = Mutex()
     private var sessionEpoch = 0L
 
-    override suspend fun login(email: String, password: String): SessionUser {
+    override suspend fun login(email: String, password: String): SessionUser = authTransitionMutex.withLock {
         val (operationEpoch, previousCredentials) = synchronized(stateLock) {
             sessionEpoch += 1
             mutableSession.value = null
@@ -68,7 +74,7 @@ class AuthRepositoryImpl @Inject constructor(
             }
         } ?: throw SessionOperationSupersededException()
         val operation = SessionOperation(operationEpoch, tokenGeneration)
-        return try {
+        try {
             val user = loadAndValidateUser(operation)
             publishIfCurrent(operation, user)
             user
@@ -139,29 +145,87 @@ class AuthRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun logout(): Boolean {
-        val credentials = synchronized(stateLock) {
-            sessionEpoch += 1
-            mutableSession.value = null
+    override suspend fun logout(): LogoutOutcome = authTransitionMutex.withLock {
+        val (logoutEpoch, credentials, profile) = synchronized(stateLock) {
+            Triple(sessionEpoch, tokenManager.snapshot(), mutableSession.value)
+        }
+        val hasActiveSession = credentials.access != null || credentials.refresh != null || profile != null
+        if (!hasActiveSession) {
             contextStore?.clear()
-            tokenManager.clearForLogout()
-        } ?: return true
-        val refresh = credentials.refresh ?: return false
-        return logoutRevoker.revoke(refresh)
+            return@withLock LogoutOutcome.NO_ACTIVE_SESSION
+        }
+
+        val refresh = credentials.refresh
+        if (refresh == null) {
+            val cleared = clearSessionForLogoutIfCurrent(logoutEpoch, credentials.generation)
+            return@withLock if (cleared) {
+                LogoutOutcome.LOCAL_LOGOUT_REMOTE_REVOCATION_UNAVAILABLE
+            } else {
+                LogoutOutcome.SESSION_PRESERVED_REVOCATION_NOT_QUEUED
+            }
+        }
+
+        var localSessionCleared = false
+        val revocationOutcome = logoutRevoker.revoke(refresh) {
+            localSessionCleared = clearSessionForLogoutIfCurrent(logoutEpoch, credentials.generation)
+        }
+        if (!localSessionCleared) {
+            val sessionStillActive = synchronized(stateLock) {
+                val current = tokenManager.snapshot()
+                current.access != null || current.refresh != null || mutableSession.value != null
+            }
+            return@withLock if (sessionStillActive) {
+                LogoutOutcome.SESSION_PRESERVED_REVOCATION_NOT_QUEUED
+            } else {
+                LogoutOutcome.NO_ACTIVE_SESSION
+            }
+        }
+        when (revocationOutcome) {
+            RevocationOutcome.REMOTE_CONFIRMED -> LogoutOutcome.REMOTE_REVOCATION_CONFIRMED
+            RevocationOutcome.QUEUED_PENDING -> LogoutOutcome.LOCAL_LOGOUT_REVOCATION_PENDING
+            RevocationOutcome.NOT_QUEUED -> LogoutOutcome.SESSION_PRESERVED_REVOCATION_NOT_QUEUED
+        }
     }
 
-    override suspend fun logoutAll(): Boolean {
-        val credentials = synchronized(stateLock) {
-            sessionEpoch += 1
-            mutableSession.value = null
-            contextStore?.clear()
-            tokenManager.clearForLogout()
-        } ?: return true
-        val access = credentials.access ?: return false
-        return try {
-            authApi.logoutAll("Bearer $access").isSuccessful
-        } catch (_: Exception) {
-            false
+    override suspend fun logoutAll(): Boolean = authTransitionMutex.withLock {
+        withContext(NonCancellable) {
+            val (logoutEpoch, credentials) = synchronized(stateLock) {
+                sessionEpoch += 1
+                sessionEpoch to tokenManager.snapshot()
+            }
+            try {
+                if (credentials.access == null && credentials.refresh == null) {
+                    true
+                } else {
+                    val refreshedAccess = try {
+                        withContext(Dispatchers.IO) {
+                            when {
+                                credentials.access != null && credentials.refresh != null ->
+                                    tokenManager.refreshBlocking(
+                                        "Bearer ${credentials.access}",
+                                        credentials.generation
+                                    )
+                                credentials.refresh != null -> tokenManager.restoreBlocking(credentials.generation)
+                                else -> null
+                            }
+                        }
+                    } catch (failure: CancellationException) {
+                        throw failure
+                    } catch (_: Exception) {
+                        null
+                    }
+                    val access = refreshedAccess ?: credentials.access
+                    if (access == null) false else try {
+                        authApi.logoutAll("Bearer $access").isSuccessful
+                    } catch (failure: CancellationException) {
+                        throw failure
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+            } finally {
+                clearSessionForLogoutIfCurrent(logoutEpoch, credentials.generation)
+            }
         }
     }
 
@@ -232,6 +296,19 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     private fun isEpochCurrent(epoch: Long): Boolean = synchronized(stateLock) { sessionEpoch == epoch }
+
+    private fun clearSessionForLogoutIfCurrent(epoch: Long, tokenGeneration: Long): Boolean = synchronized(stateLock) {
+            if (sessionEpoch != epoch) return@synchronized false
+            val tokens = tokenManager.snapshot()
+            val sameGeneration = tokens.generation == tokenGeneration
+            val invalidatedByThisTransition = tokens.access == null && tokens.refresh == null
+            if (!sameGeneration && !invalidatedByThisTransition) return@synchronized false
+            sessionEpoch += 1
+            mutableSession.value = null
+            contextStore?.clear()
+            tokenManager.clearForLogout()
+            true
+    }
 
     private fun clearSessionIfCurrentEpoch(epoch: Long): SessionTokenManager.Credentials? = synchronized(stateLock) {
             if (sessionEpoch != epoch) return@synchronized null

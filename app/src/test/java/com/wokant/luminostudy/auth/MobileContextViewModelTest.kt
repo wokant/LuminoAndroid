@@ -6,6 +6,7 @@ import com.wokant.luminostudy.auth.domain.model.MobileContext
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
+import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.presentation.MobileContextUiState
 import com.wokant.luminostudy.auth.presentation.MobileContextViewModel
 import com.wokant.luminostudy.network.ApiFailure
@@ -248,11 +249,11 @@ class MobileContextViewModelTest {
             }
             return refreshHandler(refreshCalls).also { refreshedProfile = it }
         }
-        override suspend fun logout(): Boolean {
+        override suspend fun logout(): LogoutOutcome {
             session.value = null
-            return true
+            return LogoutOutcome.REMOTE_REVOCATION_CONFIRMED
         }
-        override suspend fun logoutAll(): Boolean = logout()
+        override suspend fun logoutAll(): Boolean = true
     }
 
     private class FakeMobileContextStore : MobileContextStore {
