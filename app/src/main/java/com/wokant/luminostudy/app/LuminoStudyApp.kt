@@ -99,7 +99,7 @@ fun LuminoStudyApp(
         composable(Route.CONNECTION_ERROR.route) {
             val error = contextState as? MobileContextUiState.ConnectionError
             ContextUnavailableScreen(
-                message = error?.message ?: "No se pudo verificar tu acceso.",
+                message = error?.message?.resourceId ?: com.wokant.luminostudy.R.string.error_access_check_failed,
                 retryable = true,
                 onRetry = contextViewModel::retry,
                 onLogout = loginViewModel::logout

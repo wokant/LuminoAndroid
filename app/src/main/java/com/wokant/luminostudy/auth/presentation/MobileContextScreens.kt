@@ -44,6 +44,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,6 +93,7 @@ import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.designsystem.brand.LuminoLogo
+import com.wokant.luminostudy.ui.i18n.LanguageSelector
 
 @Composable
 fun MobileContextLoadingScreen() {
@@ -128,6 +131,7 @@ fun InstitutionSelectionScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item { LuminoLogo(Modifier.size(width = 88.dp, height = 70.dp)) }
+            item { LanguageSelector(Modifier.fillMaxWidth()) }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -218,6 +222,7 @@ fun RoleSelectionScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item { LuminoLogo(Modifier.size(width = 88.dp, height = 70.dp)) }
+            item { LanguageSelector(Modifier.fillMaxWidth()) }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -299,7 +304,7 @@ private fun RoleOption(role: MobileRole, onSelect: () -> Unit) {
 
 @Composable
 fun ContextUnavailableScreen(
-    message: String,
+    message: Int,
     retryable: Boolean,
     onRetry: () -> Unit,
     onLogout: () -> Unit
@@ -318,7 +323,9 @@ fun ContextUnavailableScreen(
             Spacer(Modifier.height(16.dp))
             Text(stringResource(R.string.context_access_restricted), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
-            Text(message, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(message), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(12.dp))
+            LanguageSelector(Modifier.fillMaxWidth())
             Spacer(Modifier.height(24.dp))
             if (retryable) {
                 Button(onClick = onRetry, modifier = Modifier.fillMaxWidth().height(52.dp)) {
@@ -336,7 +343,7 @@ fun ContextUnavailableScreen(
 @Composable
 fun NoAuthorizedContextScreen(onLogout: () -> Unit) {
     ContextUnavailableScreen(
-        message = stringResource(R.string.no_authorized_mobile_context),
+        message = R.string.no_authorized_mobile_context,
         retryable = false,
         onRetry = {},
         onLogout = onLogout
@@ -396,13 +403,14 @@ fun RolePortalScreen(
                 destination(R.string.nav_events, ContextIcon.Events), destination(R.string.nav_settings, ContextIcon.Settings))
         }
     }
-    var currentDestination by remember(context) { mutableStateOf(HomeDestination) }
-    var showingMore by remember(context) { mutableStateOf(false) }
+    var currentDestinationTitle by rememberSaveable(context.role) { mutableIntStateOf(HomeDestination.title) }
+    var showingMore by rememberSaveable(context.role) { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
     var showLogoutAllConfirmation by remember { mutableStateOf(false) }
     val loginState by loginViewModel.state.collectAsState()
     val roleName = stringResource(context.role.stringRes())
     val actionsAccessibilityLabel = stringResource(R.string.portal_actions_accessibility, institution.schoolName)
+    val currentDestination = (primaryDestinations + moreDestinations).firstOrNull { it.title == currentDestinationTitle } ?: HomeDestination
     val selectedDestination = if (showingMore || primaryDestinations.none { it.title == currentDestination.title }) {
         MoreDestination
     } else currentDestination
@@ -425,7 +433,7 @@ fun RolePortalScreen(
                             if (destination == MoreDestination) {
                                 showingMore = true
                             } else {
-                                currentDestination = destination
+                                currentDestinationTitle = destination.title
                                 showingMore = false
                             }
                         },
@@ -462,6 +470,7 @@ fun RolePortalScreen(
             modifier = Modifier.fillMaxSize().padding(contentPadding).padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+                LanguageSelector(Modifier.fillMaxWidth())
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -544,7 +553,7 @@ fun RolePortalScreen(
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
                     items(moreDestinations, key = { it.title }) { destination ->
                         TextButton(
-                            onClick = { currentDestination = destination; showingMore = false },
+                            onClick = { currentDestinationTitle = destination.title; showingMore = false },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

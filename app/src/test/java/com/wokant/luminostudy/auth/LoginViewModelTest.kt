@@ -9,6 +9,7 @@ import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.auth.presentation.LoginViewModel
+import com.wokant.luminostudy.auth.presentation.LoginUiMessage
 import com.wokant.luminostudy.auth.presentation.LogoutUiMessage
 import com.wokant.luminostudy.auth.domain.model.toDomainSessionUser
 import com.wokant.luminostudy.auth.presentation.LoginInputError
@@ -97,7 +98,7 @@ class LoginViewModelTest {
 
         assertEquals(true, failure.isRetryableSessionRestoreFailure())
         assertEquals(
-            "La solicitud tardó demasiado. Verifica tu conexión e inténtalo de nuevo.",
+            LoginUiMessage.REQUEST_TIMED_OUT,
             failure.toLoginUiMessage()
         )
     }

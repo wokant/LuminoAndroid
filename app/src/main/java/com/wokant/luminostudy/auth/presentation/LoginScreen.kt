@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.wokant.luminostudy.R
 import com.wokant.luminostudy.designsystem.brand.LuminoLogo
 import com.wokant.luminostudy.ui.theme.LuminoColors
+import com.wokant.luminostudy.ui.i18n.LanguageSelector
 
 @Composable
 fun LoginScreen(viewModel: LoginViewModel) {
@@ -78,6 +79,7 @@ fun LoginScreen(viewModel: LoginViewModel) {
     ) {
         LuminoLogo(Modifier.size(width = 134.dp, height = 105.dp))
         Spacer(Modifier.height(14.dp))
+        LanguageSelector(Modifier.fillMaxWidth())
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
@@ -187,11 +189,12 @@ fun LoginScreen(viewModel: LoginViewModel) {
 
                 state.message?.let { message ->
                     Spacer(Modifier.height(10.dp))
+                    val localizedMessage = stringResource(message.resourceId)
                     Text(
-                        text = message,
+                        text = localizedMessage,
                         color = if (state.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.semantics { contentDescription = message }
+                        modifier = Modifier.semantics { contentDescription = localizedMessage }
                     )
                 }
                 if (state.canRetryRestore) {

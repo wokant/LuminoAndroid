@@ -9,6 +9,7 @@ import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.network.ApiFailure
+import com.wokant.luminostudy.R
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -28,7 +29,18 @@ sealed interface MobileContextUiState {
     data class Roles(val user: SessionUser, val institution: SchoolMembership) : MobileContextUiState
     data class Portal(val user: SessionUser, val context: MobileContext) : MobileContextUiState
     data object NoAuthorizedContext : MobileContextUiState
-    data class ConnectionError(val message: String) : MobileContextUiState
+    data class ConnectionError(val message: ContextUiMessage) : MobileContextUiState
+}
+
+enum class ContextUiMessage(val resourceId: Int) {
+    REQUEST_TIMED_OUT(R.string.error_request_timed_out),
+    CONNECTION_FAILED(R.string.error_connection_failed),
+    SESSION_EXPIRED(R.string.error_session_expired),
+    CONTEXT_FORBIDDEN(R.string.error_context_forbidden),
+    ACCESS_CHECK_FAILED(R.string.error_access_check_failed),
+    INVALID_RESPONSE(R.string.error_context_invalid_response),
+    SERVICE_NOT_CONFIGURED(R.string.error_service_not_configured),
+    REQUEST_FAILED(R.string.error_request_failed)
 }
 
 /** Coordinates locally selected navigation context; the backend remains the authorization authority. */
@@ -185,18 +197,18 @@ class MobileContextViewModel @Inject constructor(
     }
 }
 
-private fun Exception.toContextUiMessage(): String = when (this) {
+private fun Exception.toContextUiMessage(): ContextUiMessage = when (this) {
     is ApiFailure.Transport -> if (cause is SocketTimeoutException) {
-        "La solicitud tardó demasiado. Verifica tu conexión e inténtalo de nuevo."
+        ContextUiMessage.REQUEST_TIMED_OUT
     } else {
-        "No se pudo conectar con Lumino Study. Verifica tu conexión."
+        ContextUiMessage.CONNECTION_FAILED
     }
     is ApiFailure.Http -> when (statusCode) {
-        401 -> "Tu sesión ya no está disponible. Inicia sesión nuevamente."
-        403 -> "La institución o el perfil seleccionado ya no está autorizado."
-        else -> "No se pudo verificar tu acceso. Inténtalo nuevamente."
+        401 -> ContextUiMessage.SESSION_EXPIRED
+        403 -> ContextUiMessage.CONTEXT_FORBIDDEN
+        else -> ContextUiMessage.ACCESS_CHECK_FAILED
     }
-    ApiFailure.InvalidResponse -> "El servicio devolvió información que no se pudo validar."
-    ApiFailure.NotConfigured -> "Este ambiente no tiene un servicio configurado."
-    else -> "No se pudo completar la solicitud. Inténtalo nuevamente."
+    ApiFailure.InvalidResponse -> ContextUiMessage.INVALID_RESPONSE
+    ApiFailure.NotConfigured -> ContextUiMessage.SERVICE_NOT_CONFIGURED
+    else -> ContextUiMessage.REQUEST_FAILED
 }

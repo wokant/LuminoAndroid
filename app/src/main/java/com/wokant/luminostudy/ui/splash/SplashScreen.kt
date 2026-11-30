@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.wokant.luminostudy.R
 import com.wokant.luminostudy.designsystem.brand.LuminoLogo
+import com.wokant.luminostudy.ui.i18n.LanguageSelector
 
 @Composable
 fun SplashScreen() {
@@ -36,6 +37,8 @@ fun SplashScreen() {
                 color = MaterialTheme.colorScheme.primary,
                 strokeWidth = 2.dp
             )
+            androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
+            LanguageSelector()
         }
     }
 }

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.wokant.luminostudy.auth.domain.AuthRepository
 import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.domain.model.SessionUser
+import com.wokant.luminostudy.R
 import com.wokant.luminostudy.network.ApiFailure
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -19,13 +20,28 @@ data class LoginUiState(
     val password: String = "",
     val passwordVisible: Boolean = false,
     val isLoading: Boolean = false,
-    val message: String? = null,
+    val message: LoginUiMessage? = null,
     val isError: Boolean = false,
     val recoveryMessageVisible: Boolean = false,
     val logoutMessage: LogoutUiMessage? = null,
     val isInitialized: Boolean = false,
     val canRetryRestore: Boolean = false
 )
+
+enum class LoginUiMessage(val resourceId: Int) {
+    INVALID_EMAIL(R.string.error_invalid_email),
+    PASSWORD_TOO_SHORT(R.string.error_password_too_short),
+    LOGIN_BAD_REQUEST(R.string.error_login_bad_request),
+    LOGIN_UNAUTHORIZED(R.string.error_login_unauthorized),
+    LOGIN_RATE_LIMITED(R.string.error_login_rate_limited),
+    LOGIN_FAILED(R.string.error_login_failed),
+    REQUEST_TIMED_OUT(R.string.error_request_timed_out),
+    CONNECTION_FAILED(R.string.error_connection_failed),
+    INVALID_RESPONSE(R.string.error_invalid_response),
+    SERVICE_NOT_CONFIGURED(R.string.error_service_not_configured),
+    REQUEST_FAILED(R.string.error_request_failed),
+    RECOVERY_UNAVAILABLE(R.string.recovery_unavailable)
+}
 
 @HiltViewModel
 class LoginViewModel @Inject constructor(private val repository: AuthRepository) : ViewModel() {
@@ -79,7 +95,7 @@ class LoginViewModel @Inject constructor(private val repository: AuthRepository)
     fun showRecoveryUnavailable() {
         mutableState.value = mutableState.value.copy(
             recoveryMessageVisible = true,
-            message = "La recuperación de contraseña todavía no está disponible en la aplicación.",
+            message = null,
             isError = false
         )
     }
@@ -90,11 +106,11 @@ class LoginViewModel @Inject constructor(private val repository: AuthRepository)
         val normalizedEmail = current.email.trim()
         when (LoginInputValidator.validate(normalizedEmail, current.password)) {
             LoginInputError.INVALID_EMAIL -> {
-                mutableState.value = current.copy(message = "Ingresa un correo electrónico válido.", isError = true)
+                mutableState.value = current.copy(message = LoginUiMessage.INVALID_EMAIL, isError = true)
                 return
             }
             LoginInputError.PASSWORD_TOO_SHORT -> {
-                mutableState.value = current.copy(message = "La contraseña debe tener al menos 12 caracteres.", isError = true)
+                mutableState.value = current.copy(message = LoginUiMessage.PASSWORD_TOO_SHORT, isError = true)
                 return
             }
             null -> Unit
@@ -147,21 +163,21 @@ class LoginViewModel @Inject constructor(private val repository: AuthRepository)
 
 }
 
-internal fun Exception.toLoginUiMessage(): String = when (this) {
+internal fun Exception.toLoginUiMessage(): LoginUiMessage = when (this) {
     is ApiFailure.Http -> when (statusCode) {
-        400 -> "Revisa el correo y la contraseña ingresados."
-        401 -> "Las credenciales no son válidas o la cuenta no tiene acceso móvil autorizado."
-        429 -> "No se pudo completar el inicio de sesión. Inténtalo más tarde."
-        else -> "No se pudo iniciar sesión. Inténtalo nuevamente."
+        400 -> LoginUiMessage.LOGIN_BAD_REQUEST
+        401 -> LoginUiMessage.LOGIN_UNAUTHORIZED
+        429 -> LoginUiMessage.LOGIN_RATE_LIMITED
+        else -> LoginUiMessage.LOGIN_FAILED
     }
     is ApiFailure.Transport -> if (cause is SocketTimeoutException) {
-        "La solicitud tardó demasiado. Verifica tu conexión e inténtalo de nuevo."
+        LoginUiMessage.REQUEST_TIMED_OUT
     } else {
-        "No se pudo conectar con Lumino Study. Verifica tu conexión."
+        LoginUiMessage.CONNECTION_FAILED
     }
-    ApiFailure.InvalidResponse -> "El servicio devolvió una respuesta que no se pudo validar."
-    ApiFailure.NotConfigured -> "Este ambiente no tiene un servicio configurado."
-    else -> "No se pudo completar la solicitud. Inténtalo nuevamente."
+    ApiFailure.InvalidResponse -> LoginUiMessage.INVALID_RESPONSE
+    ApiFailure.NotConfigured -> LoginUiMessage.SERVICE_NOT_CONFIGURED
+    else -> LoginUiMessage.REQUEST_FAILED
 }
 
 internal fun Exception.isRetryableSessionRestoreFailure(): Boolean = when (this) {
