@@ -119,6 +119,6 @@ No se modificaron Luminoios, LuminoWeb, backend, bases de datos, AWS ni servicio
 
 ## Cierre local
 
-El commit local de cierre y el árbol final se consignarán aquí al crearse después de actualizar los registros centrales. No se publica ni integra hasta aprobación posterior. Las evidencias se excluyen del commit.
+Commit local de implementación/cierre: `f049002145b12eba4014971a6cfbba67e3c1dcac` (`feat(android): close MOB.2.3 parity`). Rama `codex/mob-2-3-parity`, basado en `353de06fbc8f7b2956917106fc82ada97365305a`. No se publica ni integra hasta aprobación posterior. Tras el commit, el árbol versionado quedó limpio; solo permanecen las capturas de `evidence/` sin versionar y excluidas del commit.
 
 **Ejecución activa estimada:** aproximadamente 2 horas, incluidas las revisiones focales y la consolidación documental; el dato es aproximado.
