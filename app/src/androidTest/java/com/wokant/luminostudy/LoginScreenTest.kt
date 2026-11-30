@@ -74,10 +74,11 @@ class LoginScreenTest {
         private val mutableSession = MutableStateFlow<SessionUser?>(null)
         override val session: StateFlow<SessionUser?> = mutableSession
         override suspend fun login(email: String, password: String) = SessionUser(
-            "user", email, "Synthetic", "Student", setOf(MobileRole.STUDENT),
-            listOf(SchoolMembership("school", "Synthetic school"))
+            "user", email, "Synthetic", "Student",
+            listOf(SchoolMembership("school", "Synthetic school", setOf(MobileRole.STUDENT)))
         ).also { mutableSession.value = it }
         override suspend fun restoreSession(): SessionUser? = null
+        override suspend fun refreshProfile(): SessionUser = checkNotNull(mutableSession.value)
         override suspend fun logout(): Boolean { mutableSession.value = null; return true }
         override suspend fun logoutAll(): Boolean { mutableSession.value = null; return true }
     }

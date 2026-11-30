@@ -6,12 +6,16 @@ import com.wokant.luminostudy.auth.data.repository.AuthRepositoryImpl
 import com.wokant.luminostudy.auth.data.security.RefreshTokenStore
 import com.wokant.luminostudy.auth.data.security.PendingMobileLogoutRevoker
 import com.wokant.luminostudy.auth.data.security.SessionTokenManager
+import com.wokant.luminostudy.auth.domain.MobileContextStore
+import com.wokant.luminostudy.auth.domain.model.MobileContext
 import com.wokant.luminostudy.auth.domain.model.MobileRole
+import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.network.ApiFailure
 import com.wokant.luminostudy.network.SessionRefreshUnavailableException
 import com.wokant.luminostudy.network.AuthTokenInterceptor
 import com.wokant.luminostudy.network.SessionAuthenticator
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -19,6 +23,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,6 +39,7 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class SessionNetworkingTest {
     private val server = MockWebServer()
@@ -330,6 +337,96 @@ class SessionNetworkingTest {
     }
 
     @Test
+    fun profileResponseAfterLogoutCannotRestoreTheSignedOutSession() {
+        val profileEntered = CountDownLatch(1)
+        val releaseProfile = CountDownLatch(1)
+        server.dispatcher = deferredProfileDispatcher(profileEntered, releaseProfile)
+        val contextStore = InMemoryMobileContextStore()
+        val repository = repository(contextStore)
+
+        runBlocking { repository.login("account-a@example.test", "synthetic-password") }
+        contextStore.write("user-a", MobileContext("school-a", MobileRole.STUDENT))
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val pendingProfile = executor.submit<Result<SessionUser>> {
+                runBlocking { runCatching { repository.refreshProfile() } }
+            }
+            assertTrue("/auth/me A did not start", profileEntered.await(5, TimeUnit.SECONDS))
+
+            assertTrue(runBlocking { repository.logout() })
+            releaseProfile.countDown()
+            val staleResult = pendingProfile.get(5, TimeUnit.SECONDS)
+
+            assertTrue(staleResult.exceptionOrNull() is CancellationException)
+            assertNull(repository.session.value)
+            assertNull(tokenManager.currentAccessToken())
+            assertNull(store.read())
+            assertNull(contextStore.read("user-a"))
+        } finally {
+            releaseProfile.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun profileResponseFromAccountACannotOverwriteOrClearReloggedAccountB() {
+        val profileEntered = CountDownLatch(1)
+        val releaseProfile = CountDownLatch(1)
+        server.dispatcher = deferredProfileDispatcher(profileEntered, releaseProfile)
+        val contextStore = InMemoryMobileContextStore()
+        val repository = repository(contextStore)
+
+        runBlocking { repository.login("account-a@example.test", "synthetic-password") }
+        contextStore.write("user-a", MobileContext("school-a", MobileRole.STUDENT))
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val pendingProfile = executor.submit<Result<SessionUser>> {
+                runBlocking { runCatching { repository.refreshProfile() } }
+            }
+            assertTrue("/auth/me A did not start", profileEntered.await(5, TimeUnit.SECONDS))
+
+            assertTrue(runBlocking { repository.logout() })
+            val accountB = runBlocking { repository.login("account-b@example.test", "synthetic-password") }
+            contextStore.write(accountB.id, MobileContext("school-b", MobileRole.TEACHER))
+            assertEquals("user-b", accountB.id)
+            assertEquals("access-b", tokenManager.currentAccessToken())
+            assertEquals("refresh-b", store.read())
+
+            releaseProfile.countDown()
+            val staleResult = pendingProfile.get(5, TimeUnit.SECONDS)
+
+            assertTrue(staleResult.exceptionOrNull() is CancellationException)
+            assertEquals(accountB, repository.session.value)
+            assertEquals("access-b", tokenManager.currentAccessToken())
+            assertEquals("refresh-b", store.read())
+            assertNull(contextStore.read("user-a"))
+            assertEquals(MobileContext("school-b", MobileRole.TEACHER), contextStore.read("user-b"))
+        } finally {
+            releaseProfile.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun expiredRefreshInvalidationClearsPublishedSessionAndContext() = runBlocking {
+        val contextStore = InMemoryMobileContextStore()
+        server.enqueue(loginResponse("access-a", "refresh-a"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(profile("user-a", "account-a@example.test", "school-a")))
+        val repository = repository(contextStore)
+        val accountA = repository.login("account-a@example.test", "synthetic-password")
+        contextStore.write(accountA.id, MobileContext("school-a", MobileRole.STUDENT))
+
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setResponseCode(401))
+        runCatching { repository.refreshProfile() }
+
+        assertNull(repository.session.value)
+        assertNull(tokenManager.currentAccessToken())
+        assertNull(store.read())
+        assertNull(contextStore.read(accountA.id))
+    }
+
+    @Test
     fun logoutClearsLocallyEvenWhenBackendIsOffline() = runBlocking {
         tokenManager.install("access-offline", "refresh-offline")
         logoutRevoker.online = false
@@ -450,7 +547,59 @@ class SessionNetworkingTest {
         assertTrue(timeout.original is IOException)
     }
 
-    private fun repository(): AuthRepositoryImpl = AuthRepositoryImpl(authApi, sessionApi(), tokenManager, logoutRevoker, json)
+    private fun repository(contextStore: MobileContextStore? = null): AuthRepositoryImpl =
+        AuthRepositoryImpl(authApi, sessionApi(), tokenManager, logoutRevoker, json, contextStore)
+
+    private fun deferredProfileDispatcher(
+        profileEntered: CountDownLatch,
+        releaseProfile: CountDownLatch
+    ): Dispatcher {
+        val profileARequests = AtomicInteger()
+        return object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/api/v1/auth/mobile/login" -> {
+                    val accountA = request.body.readUtf8().contains("account-a@example.test")
+                    loginResponse(if (accountA) "access-a" else "access-b", if (accountA) "refresh-a" else "refresh-b")
+                }
+                "/api/v1/auth/me" -> when (request.getHeader("Authorization")) {
+                    "Bearer access-a" -> {
+                        if (profileARequests.incrementAndGet() == 2) {
+                            profileEntered.countDown()
+                            if (!releaseProfile.await(5, TimeUnit.SECONDS)) {
+                                MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                            } else {
+                                profileResponse("user-a", "account-a@example.test", "school-a")
+                            }
+                        } else {
+                            profileResponse("user-a", "account-a@example.test", "school-a")
+                        }
+                    }
+                    "Bearer access-b" -> profileResponse("user-b", "account-b@example.test", "school-b", "TEACHER")
+                    else -> MockResponse().setResponseCode(401)
+                }
+                "/api/v1/auth/mobile/logout" -> MockResponse().setResponseCode(204)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+    }
+
+    private fun loginResponse(access: String, refresh: String) = MockResponse()
+        .setResponseCode(200)
+        .setBody("""{"accessToken":"$access","refreshToken":"$refresh","expiresIn":"15m","sessionScope":"MOBILE"}""")
+
+    private fun profileResponse(userId: String, email: String, schoolId: String, role: String = "STUDENT") = MockResponse()
+        .setResponseCode(200)
+        .setBody(profile(userId, email, schoolId, role))
+
+    private fun profile(userId: String, email: String, schoolId: String, role: String = "STUDENT"): String =
+        """{"id":"$userId","email":"$email","firstName":"Synthetic","lastName":"User","phone":null,"status":"ACTIVE","memberships":[{"schoolId":"$schoolId","status":"ACTIVE","school":{"id":"$schoolId","name":"School","isActive":true}}],"userRoles":[{"role":"$role","schoolId":"$schoolId"}]}"""
+
+    private class InMemoryMobileContextStore : MobileContextStore {
+        private val contexts = mutableMapOf<String, MobileContext>()
+        override fun read(userId: String): MobileContext? = contexts[userId]
+        override fun write(userId: String, context: MobileContext) { contexts[userId] = context }
+        override fun clear() { contexts.clear() }
+    }
 
     private fun sessionApi(baseClient: OkHttpClient = OkHttpClient()): SessionApi {
         val client = baseClient.newBuilder().retryOnConnectionFailure(false).addInterceptor { chain ->

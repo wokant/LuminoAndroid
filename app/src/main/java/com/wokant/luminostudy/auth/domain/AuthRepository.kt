@@ -7,6 +7,7 @@ interface AuthRepository {
     val session: StateFlow<SessionUser?>
     suspend fun login(email: String, password: String): SessionUser
     suspend fun restoreSession(): SessionUser?
+    suspend fun refreshProfile(): SessionUser
     suspend fun logout(): Boolean
     suspend fun logoutAll(): Boolean
 }

@@ -17,14 +17,23 @@ class SessionTokenManager @Inject constructor(
 ) {
     private val lock = Any()
     private var accessToken: String? = null
+    private var sessionGeneration: Long = 0
 
     fun currentAccessToken(): String? = synchronized(lock) { accessToken }
     fun currentRefreshToken(): String? = synchronized(lock) { refreshTokenStore.read() }
+    fun snapshot(): SessionSnapshot = synchronized(lock) {
+        SessionSnapshot(accessToken, refreshTokenStore.read(), sessionGeneration)
+    }
+
+    fun isGenerationCurrent(expectedGeneration: Long): Boolean = synchronized(lock) {
+        sessionGeneration == expectedGeneration
+    }
 
     fun install(access: String, refresh: String) = synchronized(lock) {
         require(access.isNotBlank() && refresh.isNotBlank())
         refreshTokenStore.write(refresh)
         accessToken = access
+        sessionGeneration += 1
     }
 
     /** Called only by OkHttp's Authenticator on its worker thread, never on the UI thread. */
@@ -37,7 +46,8 @@ class SessionTokenManager @Inject constructor(
         rotateLocked(oldRefresh, TransientFailureMode.AUTHENTICATOR)
     }
 
-    fun restoreBlocking(): String? = synchronized(lock) {
+    fun restoreBlocking(expectedGeneration: Long? = null): String? = synchronized(lock) {
+        if (expectedGeneration != null && sessionGeneration != expectedGeneration) return@synchronized null
         val oldRefresh = refreshTokenStore.read() ?: return@synchronized null
         rotateLocked(oldRefresh, TransientFailureMode.RESTORE)
     }
@@ -101,8 +111,10 @@ class SessionTokenManager @Inject constructor(
     private fun clearLocked() {
         accessToken = null
         refreshTokenStore.clear()
+        sessionGeneration += 1
     }
 
+    data class SessionSnapshot(val access: String?, val refresh: String?, val generation: Long)
     data class Credentials(val access: String?, val refresh: String?)
 
     private companion object {

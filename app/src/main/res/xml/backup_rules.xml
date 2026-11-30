@@ -8,4 +8,5 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="lumino_secure_session.xml" />
     <exclude domain="sharedpref" path="lumino_pending_revocations.xml" />
+    <exclude domain="sharedpref" path="lumino_mobile_context.xml" />
 </full-backup-content>

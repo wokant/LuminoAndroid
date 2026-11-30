@@ -13,7 +13,6 @@ import com.wokant.luminostudy.auth.presentation.requiresPendingSessionRetry
 import com.wokant.luminostudy.auth.presentation.toLoginUiMessage
 import com.wokant.luminostudy.network.ApiFailure
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.net.SocketTimeoutException
 
@@ -33,13 +32,31 @@ class LoginViewModelTest {
     }
 
     @Test
-    fun rejectsAdministrativeRolesAndInactiveSchoolsFailClosed() {
-        assertThrows(ApiFailure.InvalidResponse::class.java) {
-            authMe(listOf("SCHOOL_ADMIN")).toDomainSessionUser()
-        }
-        assertThrows(ApiFailure.InvalidResponse::class.java) {
-            authMe(listOf("STUDENT"), schoolActive = false).toDomainSessionUser()
-        }
+    fun roleChoicesRemainBoundToTheirInstitutionAndAdministrativeRolesAreExcluded() {
+        val response = authMe(listOf("STUDENT", "SCHOOL_ADMIN", "TEACHER"), secondSchool = true)
+        val user = response.toDomainSessionUser()
+
+        assertEquals(setOf(MobileRole.STUDENT), user.membership("school-id")?.roles)
+        assertEquals(setOf(MobileRole.TEACHER), user.membership("second-school")?.roles)
+        assertEquals(false, user.allows(com.wokant.luminostudy.auth.domain.model.MobileContext("school-id", MobileRole.TEACHER)))
+        assertEquals(true, user.allows(com.wokant.luminostudy.auth.domain.model.MobileContext("second-school", MobileRole.TEACHER)))
+    }
+
+    @Test
+    fun activeMobileMembershipsRemainAvailableWhenAnOtherMembershipIsSuspended() {
+        val response = authMe(listOf("STUDENT", "TEACHER"), secondSchool = true, secondSchoolActive = false)
+        val user = response.toDomainSessionUser()
+
+        assertEquals(listOf("school-id"), user.memberships.map { it.schoolId })
+        assertEquals(setOf(MobileRole.STUDENT), user.memberships.single().roles)
+    }
+
+    @Test
+    fun administrativeRolesAndInactiveSchoolsDoNotBecomeMobileContexts() {
+        assertEquals(emptyList<com.wokant.luminostudy.auth.domain.model.SchoolMembership>(),
+            authMe(listOf("SCHOOL_ADMIN")).toDomainSessionUser().memberships)
+        assertEquals(emptyList<com.wokant.luminostudy.auth.domain.model.SchoolMembership>(),
+            authMe(listOf("STUDENT"), schoolActive = false).toDomainSessionUser().memberships)
     }
 
     @Test
@@ -62,16 +79,26 @@ class LoginViewModelTest {
         assertEquals(false, initialLoginTransport.requiresPendingSessionRetry())
     }
 
-    private fun authMe(roles: List<String>, schoolActive: Boolean = true) = AuthMeResponseDto(
+    private fun authMe(
+        roles: List<String>,
+        schoolActive: Boolean = true,
+        secondSchool: Boolean = false,
+        secondSchoolActive: Boolean = true
+    ) = AuthMeResponseDto(
         id = "user-id",
         email = "student@example.edu",
         firstName = "Synthetic",
         lastName = "Student",
         phone = null,
         status = "ACTIVE",
-        memberships = listOf(
-            SessionMembershipDto("school-id", "ACTIVE", SessionSchoolDto("school-id", "School", schoolActive))
-        ),
-        userRoles = roles.map { SessionRoleDto(it, "school-id") }
+        memberships = buildList {
+            add(SessionMembershipDto("school-id", "ACTIVE", SessionSchoolDto("school-id", "School", schoolActive)))
+            if (secondSchool) add(
+                SessionMembershipDto("second-school", "ACTIVE", SessionSchoolDto("second-school", "Second School", secondSchoolActive))
+            )
+        },
+        userRoles = roles.mapIndexed { index, role ->
+            SessionRoleDto(role, if (secondSchool && index == roles.lastIndex) "second-school" else "school-id")
+        }
     )
 }

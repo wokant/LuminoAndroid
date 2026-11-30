@@ -4,26 +4,30 @@ import com.wokant.luminostudy.auth.data.remote.AuthMeResponseDto
 import com.wokant.luminostudy.network.ApiFailure
 
 internal fun AuthMeResponseDto.toDomainSessionUser(): SessionUser {
-    if (status != ACTIVE_STATUS || userRoles.isEmpty()) throw ApiFailure.InvalidResponse
-    val roles = userRoles.map { entry ->
-        when (entry.role) {
+    if (status != ACTIVE_STATUS || id.isBlank()) throw ApiFailure.InvalidResponse
+
+    val mobileRolesBySchool = userRoles.mapNotNull { entry ->
+        val role = when (entry.role) {
             "STUDENT" -> MobileRole.STUDENT
             "GUARDIAN" -> MobileRole.GUARDIAN
             "TEACHER" -> MobileRole.TEACHER
-            else -> throw ApiFailure.InvalidResponse
-        }.also { if (entry.schoolId.isNullOrBlank()) throw ApiFailure.InvalidResponse }
-    }.toSet()
-    val schools = memberships.map { membership ->
+            // Administrative and unknown roles are deliberately excluded from mobile context.
+            else -> null
+        }
+        val schoolId = entry.schoolId?.takeIf(String::isNotBlank)
+        if (role == null || schoolId == null) null else schoolId to role
+    }.groupBy({ it.first }, { it.second })
+
+    val schools = memberships.mapNotNull { membership ->
         if (membership.status != ACTIVE_STATUS || !membership.school.isActive ||
             membership.schoolId != membership.school.id
-        ) throw ApiFailure.InvalidResponse
-        SchoolMembership(membership.schoolId, membership.school.name)
-    }
-    val schoolIds = schools.map { it.schoolId }.toSet()
-    if (schools.isEmpty() || userRoles.any { it.schoolId !in schoolIds }) {
-        throw ApiFailure.InvalidResponse
-    }
-    return SessionUser(id, email, firstName, lastName, roles, schools)
+        ) return@mapNotNull null
+        val roles = mobileRolesBySchool[membership.schoolId].orEmpty().toSet()
+        if (roles.isEmpty()) return@mapNotNull null
+        SchoolMembership(membership.schoolId, membership.school.name, roles)
+    }.distinctBy(SchoolMembership::schoolId)
+
+    return SessionUser(id, email, firstName, lastName, schools)
 }
 
 private const val ACTIVE_STATUS = "ACTIVE"
