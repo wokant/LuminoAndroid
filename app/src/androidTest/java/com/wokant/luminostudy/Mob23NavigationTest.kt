@@ -25,6 +25,11 @@ import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.presentation.LoginViewModel
 import com.wokant.luminostudy.auth.presentation.MobileContextViewModel
+import com.wokant.luminostudy.studentdashboard.domain.LoadStudentDashboard
+import com.wokant.luminostudy.studentdashboard.domain.StudentDashboard
+import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
+import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardRepository
+import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
 import com.wokant.luminostudy.ui.theme.LuminoStudyTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -60,9 +65,12 @@ class Mob23NavigationTest {
         val repository = NavigationFakeAuthRepository(profile)
         val loginViewModel = LoginViewModel(repository)
         val contextViewModel = MobileContextViewModel(repository, repository.contextStore)
+        val studentDashboardViewModel = StudentDashboardViewModel(
+            LoadStudentDashboard(NavigationFakeStudentDashboardRepository)
+        )
 
         setSpanishContent {
-            LuminoStudyTheme { LuminoStudyApp(loginViewModel, contextViewModel) }
+            LuminoStudyTheme { LuminoStudyApp(loginViewModel, contextViewModel, studentDashboardViewModel) }
         }
 
         compose.waitUntil(10_000) {
@@ -77,10 +85,10 @@ class Mob23NavigationTest {
         compose.onNodeWithText("Estudiante").performClick()
 
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("El contenido autorizado de este espacio se integrará en fases posteriores.")
+            compose.onAllNodesWithText("No hay una matrícula activa")
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("El contenido autorizado de este espacio se integrará en fases posteriores.").assertIsDisplayed()
+        compose.onNodeWithText("No hay una matrícula activa").assertIsDisplayed()
         compose.onNodeWithText("Portal Estudiante").assertIsDisplayed()
 
         compose.onNodeWithTag("portal-context-actions").performClick()
@@ -146,5 +154,20 @@ class Mob23NavigationTest {
         override fun read(userId: String): MobileContext? = values[userId]
         override fun write(userId: String, context: MobileContext) { values[userId] = context }
         override fun clear() { values.clear() }
+    }
+
+    private object NavigationFakeStudentDashboardRepository : StudentDashboardRepository {
+        override suspend fun load(context: StudentDashboardContext): Result<StudentDashboard> =
+            Result.success(
+                StudentDashboard(
+                    studentName = "Synthetic Student",
+                    enrollments = emptyList(),
+                    subjects = emptyList(),
+                    schedule = emptyList(),
+                    tasks = emptyList(),
+                    events = emptyList(),
+                    gradeSummaries = emptyList()
+                )
+            )
     }
 }

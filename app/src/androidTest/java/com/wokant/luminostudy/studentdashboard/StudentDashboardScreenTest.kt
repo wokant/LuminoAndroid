@@ -1,0 +1,261 @@
+package com.wokant.luminostudy.studentdashboard
+
+import android.graphics.Bitmap
+import android.content.res.Configuration
+import java.io.File
+import java.io.FileOutputStream
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performClick
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.wokant.luminostudy.studentdashboard.domain.DashboardEnrollment
+import com.wokant.luminostudy.studentdashboard.domain.DashboardEvent
+import com.wokant.luminostudy.studentdashboard.domain.DashboardGrade
+import com.wokant.luminostudy.studentdashboard.domain.DashboardGradeSummary
+import com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem
+import com.wokant.luminostudy.studentdashboard.domain.DashboardSubject
+import com.wokant.luminostudy.studentdashboard.domain.DashboardTask
+import com.wokant.luminostudy.studentdashboard.domain.StudentDashboard
+import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
+import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardRepository
+import com.wokant.luminostudy.studentdashboard.domain.LoadStudentDashboard
+import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
+import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardScreen
+import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardUiState
+import com.wokant.luminostudy.auth.domain.AuthRepository
+import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
+import com.wokant.luminostudy.auth.domain.model.MobileRole
+import com.wokant.luminostudy.auth.domain.model.SchoolMembership
+import com.wokant.luminostudy.auth.domain.model.SessionUser
+import com.wokant.luminostudy.auth.presentation.LoginViewModel
+import com.wokant.luminostudy.auth.presentation.RolePortalScreen
+import com.wokant.luminostudy.ui.theme.LuminoStudyTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+@RunWith(AndroidJUnit4::class)
+class StudentDashboardScreenTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun rendersAllEightContractSectionsWithSyntheticDashboardContent() {
+        val dashboard = syntheticDashboard()
+
+        compose.setContent {
+            LuminoStudyTheme {
+                StudentDashboardScreen(
+                    state = StudentDashboardUiState.Success(dashboard),
+                    institutionName = "Synthetic Institution",
+                    onRetry = {},
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        val list = compose.onNodeWithTag("student-dashboard-content")
+        list.assertExists()
+        val screenshot = compose.onRoot().captureToImage().asAndroidBitmap()
+        val cacheDirectory = requireNotNull(
+            InstrumentationRegistry.getInstrumentation().targetContext.externalCacheDir
+        ) { "App external cache directory is unavailable" }
+        val screenshotFile = File(cacheDirectory, "lumino-sprint01-student-dashboard.png")
+        FileOutputStream(screenshotFile).use { output ->
+            assertTrue("Dashboard screenshot must be written", screenshot.compress(Bitmap.CompressFormat.PNG, 100, output))
+        }
+        println("SPRINT01_SCREENSHOT=${screenshotFile.absolutePath}")
+
+        val sections = listOf(
+            "student-dashboard-section-student",
+            "student-dashboard-section-enrollment",
+            "student-dashboard-section-subjects",
+            "student-dashboard-section-schedule",
+            "student-dashboard-section-tasks",
+            "student-dashboard-section-events",
+            "student-dashboard-section-grades",
+            "student-dashboard-section-summary"
+        )
+        sections.forEachIndexed { index, tag ->
+            list.performScrollToIndex(index)
+            compose.onNodeWithTag(tag).assertExists()
+        }
+    }
+
+    @Test
+    fun capturesPopulatedDashboardInSpanishAndEnglishLightAndDark() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        var language by mutableStateOf("es")
+        var darkTheme by mutableStateOf(false)
+        val dashboard = syntheticDashboard()
+
+        compose.setContent {
+            val locale = if (language == "en") Locale.forLanguageTag("en-US") else Locale.forLanguageTag("es-CO")
+            val configuration = Configuration(context.resources.configuration).apply { setLocale(locale) }
+            val localizedContext = context.createConfigurationContext(configuration)
+            CompositionLocalProvider(
+                LocalContext provides localizedContext,
+                LocalConfiguration provides localizedContext.resources.configuration
+            ) {
+                LuminoStudyTheme(darkTheme = darkTheme) {
+                    StudentDashboardScreen(
+                        state = StudentDashboardUiState.Success(dashboard),
+                        institutionName = "Synthetic Institution",
+                        onRetry = {},
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+
+        val cacheDirectory = requireNotNull(context.externalCacheDir) { "App external cache directory is unavailable" }
+        for (selectedLanguage in listOf("es", "en")) {
+            language = selectedLanguage
+            for (dark in listOf(false, true)) {
+                darkTheme = dark
+                compose.waitForIdle()
+                val expectedSection = if (selectedLanguage == "en") "Enrollment and academic year" else "Matrícula y año académico"
+                compose.onNodeWithText(expectedSection).assertExists()
+                compose.onAllNodesWithText("Synthetic Mathematics").assertCountEquals(2)
+
+                val appearance = if (dark) "dark" else "light"
+                val screenshotFile = File(cacheDirectory, "lumino-sprint01-dashboard-$selectedLanguage-$appearance.png")
+                check(!screenshotFile.exists()) { "Refusing to overwrite prior visual evidence: ${screenshotFile.name}" }
+                val screenshot = compose.onRoot().captureToImage().asAndroidBitmap()
+                FileOutputStream(screenshotFile).use { output ->
+                    assertTrue("PNG screenshot could not be written", screenshot.compress(Bitmap.CompressFormat.PNG, 100, output))
+                }
+                screenshot.recycle()
+                println("SPRINT01_VISUAL_SCREENSHOT=${screenshotFile.absolutePath}")
+            }
+        }
+    }
+
+    @Test
+    fun populatedDashboardSummaryScrollsAboveRealPortalNavigationBar() {
+        val dashboard = syntheticDashboard()
+        val repository = object : StudentDashboardRepository {
+            override suspend fun load(context: StudentDashboardContext): Result<StudentDashboard> = Result.success(dashboard)
+        }
+        val dashboardViewModel = StudentDashboardViewModel(LoadStudentDashboard(repository))
+        val user = SessionUser(
+            id = "synthetic-user",
+            email = "demo@example.test",
+            firstName = "Synthetic",
+            lastName = "Student",
+            memberships = listOf(SchoolMembership("synthetic-school", "Synthetic Institution", setOf(MobileRole.STUDENT)))
+        )
+        val institution = user.memberships.single()
+        val mobileContext = com.wokant.luminostudy.auth.domain.model.MobileContext(institution.schoolId, MobileRole.STUDENT)
+        val loginViewModel = LoginViewModel(SyntheticAuthRepository())
+
+        compose.setContent {
+            LuminoStudyTheme {
+                RolePortalScreen(
+                    user = user,
+                    context = mobileContext,
+                    institution = institution,
+                    loginViewModel = loginViewModel,
+                    onChangeInstitution = {},
+                    onChangeRole = {},
+                    studentDashboardViewModel = dashboardViewModel
+                )
+            }
+        }
+        compose.runOnIdle { dashboardViewModel.load(mobileContext) }
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            dashboardViewModel.state.value is StudentDashboardUiState.Success
+        }
+        val dashboardList = compose.onNodeWithTag("student-dashboard-content")
+        dashboardList.assertExists()
+        dashboardList.performScrollToIndex(7)
+        val finalSummary = compose.onNodeWithTag("student-dashboard-section-summary")
+        finalSummary.assertExists()
+        val navigationBar = compose.onNodeWithTag("portalNavigationBar")
+        navigationBar.assertExists()
+
+        compose.waitForIdle()
+        val summaryBounds = finalSummary.fetchSemanticsNode().boundsInRoot
+        val navigationBounds = navigationBar.fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Final academic summary must be fully above the persistent portal navigation bar: summary=$summaryBounds, navigation=$navigationBounds",
+            summaryBounds.bottom <= navigationBounds.top
+        )
+
+        val cacheDirectory = requireNotNull(InstrumentationRegistry.getInstrumentation().targetContext.externalCacheDir)
+        val screenshotFile = File(cacheDirectory, "lumino-sprint01-dashboard-bottom-scroll-20261202.png")
+        check(!screenshotFile.exists()) { "Refusing to overwrite prior visual evidence: ${screenshotFile.name}" }
+        val screenshot = compose.onRoot().captureToImage().asAndroidBitmap()
+        FileOutputStream(screenshotFile).use { output ->
+            assertTrue("Bottom-scroll screenshot must be written", screenshot.compress(Bitmap.CompressFormat.PNG, 100, output))
+        }
+        screenshot.recycle()
+        println("SPRINT01_BOTTOM_SCROLL_SCREENSHOT=${screenshotFile.absolutePath}")
+    }
+
+    private fun syntheticDashboard() = StudentDashboard(
+        studentName = "Synthetic Student",
+        enrollments = listOf(DashboardEnrollment("2026", "Synthetic 9A")),
+        subjects = listOf(DashboardSubject("subject-1", "assignment-1", "Synthetic Mathematics", "Synthetic 9A", "Synthetic Teacher")),
+        schedule = listOf(DashboardScheduleItem(1, "08:00", "09:00", "Synthetic Mathematics", "Synthetic 9A", "Synthetic Teacher", "Room 9A")),
+        tasks = listOf(DashboardTask("task-1", "Synthetic assignment", "Synthetic description", null, "OPEN", "Synthetic Mathematics", "Synthetic 9A")),
+        events = listOf(DashboardEvent("event-1", "Synthetic event", null, "2026-12-01T09:00:00Z", "2026-12-01T10:00:00Z", null)),
+        gradeSummaries = listOf(DashboardGradeSummary("Term 1", "4.5")),
+        grades = listOf(DashboardGrade("grade-1", "4.5", "Synthetic quiz", "5.0", "Term 1", "Synthetic Mathematics"))
+    )
+
+    private class SyntheticAuthRepository : AuthRepository {
+        override val session: StateFlow<SessionUser?> = MutableStateFlow(null)
+        override suspend fun login(email: String, password: String): SessionUser = error("Not used by the screen test")
+        override suspend fun restoreSession(): SessionUser? = null
+        override suspend fun refreshProfile(): SessionUser = error("Not used by the screen test")
+        override suspend fun logout(): LogoutOutcome = LogoutOutcome.REMOTE_REVOCATION_CONFIRMED
+        override suspend fun logoutAll(): Boolean = true
+    }
+
+    @Test
+    fun loadingEmptyAndErrorStatesAreVisibleAndErrorCanRetry() {
+        var state by mutableStateOf<StudentDashboardUiState>(StudentDashboardUiState.Loading)
+        var retries by mutableIntStateOf(0)
+        compose.setContent {
+            LuminoStudyTheme {
+                StudentDashboardScreen(
+                    state = state,
+                    institutionName = "Synthetic Institution",
+                    onRetry = { retries++ },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        compose.onNodeWithTag("student-dashboard-loading").assertExists()
+        state = StudentDashboardUiState.Empty
+        compose.onNodeWithTag("student-dashboard-empty").assertExists()
+        state = StudentDashboardUiState.NetworkUnavailable
+        compose.onNodeWithTag("student-dashboard-error").assertExists()
+        compose.onNodeWithTag("student-dashboard-retry").performClick()
+        assertEquals(1, retries)
+    }
+}
