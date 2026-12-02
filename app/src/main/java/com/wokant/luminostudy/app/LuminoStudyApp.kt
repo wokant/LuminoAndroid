@@ -21,13 +21,15 @@ import com.wokant.luminostudy.auth.presentation.MobileContextViewModel
 import com.wokant.luminostudy.auth.presentation.NoAuthorizedContextScreen
 import com.wokant.luminostudy.auth.presentation.RolePortalScreen
 import com.wokant.luminostudy.auth.presentation.RoleSelectionScreen
+import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
 import com.wokant.luminostudy.ui.splash.SplashScreen
 import kotlinx.coroutines.delay
 
 @Composable
 fun LuminoStudyApp(
     loginViewModel: LoginViewModel,
-    contextViewModel: MobileContextViewModel
+    contextViewModel: MobileContextViewModel,
+    studentDashboardViewModel: StudentDashboardViewModel
 ) {
     val loginState by loginViewModel.state.collectAsState()
     val user by loginViewModel.session.collectAsState()
@@ -50,6 +52,15 @@ fun LuminoStudyApp(
         contextState is MobileContextUiState.NoAuthorizedContext -> Route.NO_ACCESS
         contextState is MobileContextUiState.ConnectionError -> Route.CONNECTION_ERROR
         else -> Route.SPLASH
+    }
+
+    LaunchedEffect(contextState) {
+        val portal = contextState as? MobileContextUiState.Portal
+        if (portal == null) {
+            studentDashboardViewModel.clear()
+        } else {
+            studentDashboardViewModel.load(portal.context)
+        }
     }
 
     LaunchedEffect(destination) {
@@ -91,7 +102,8 @@ fun LuminoStudyApp(
                     institution = institution,
                     loginViewModel = loginViewModel,
                     onChangeInstitution = contextViewModel::changeInstitution,
-                    onChangeRole = contextViewModel::changeRole
+                    onChangeRole = contextViewModel::changeRole,
+                    studentDashboardViewModel = studentDashboardViewModel
                 )
             }
         }

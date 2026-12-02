@@ -8,6 +8,7 @@ import androidx.activity.viewModels
 import com.wokant.luminostudy.app.LuminoStudyApp
 import com.wokant.luminostudy.auth.presentation.LoginViewModel
 import com.wokant.luminostudy.auth.presentation.MobileContextViewModel
+import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
 import com.wokant.luminostudy.ui.theme.LuminoStudyTheme
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -15,6 +16,7 @@ import dagger.hilt.android.AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val loginViewModel: LoginViewModel by viewModels()
     private val contextViewModel: MobileContextViewModel by viewModels()
+    private val studentDashboardViewModel: StudentDashboardViewModel by viewModels()
 
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(com.wokant.luminostudy.app.AppLocale.wrap(newBase))
@@ -25,7 +27,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             LuminoStudyTheme {
-                LuminoStudyApp(loginViewModel, contextViewModel)
+                LuminoStudyApp(loginViewModel, contextViewModel, studentDashboardViewModel)
             }
         }
     }

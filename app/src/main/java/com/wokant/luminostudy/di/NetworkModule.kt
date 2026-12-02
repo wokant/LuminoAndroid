@@ -5,6 +5,8 @@ import com.wokant.luminostudy.auth.data.remote.AuthApi
 import com.wokant.luminostudy.auth.data.remote.ConfiguredAuthApi
 import com.wokant.luminostudy.auth.data.remote.ConfiguredSessionApi
 import com.wokant.luminostudy.auth.data.remote.SessionApi
+import com.wokant.luminostudy.studentdashboard.data.remote.ConfiguredStudentDashboardApi
+import com.wokant.luminostudy.studentdashboard.data.remote.StudentDashboardApi
 import com.wokant.luminostudy.network.AuthTokenInterceptor
 import com.wokant.luminostudy.network.ApiBaseUrl
 import com.wokant.luminostudy.network.SessionAuthenticator
@@ -65,4 +67,12 @@ object NetworkModule {
         json: Json,
         @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>
     ): SessionApi = ConfiguredSessionApi(baseUrl, json, client)
+
+    @Provides
+    @Singleton
+    fun studentDashboardApi(
+        @Named("apiBaseUrl") baseUrl: String?,
+        json: Json,
+        @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>
+    ): StudentDashboardApi = ConfiguredStudentDashboardApi(baseUrl, json, client)
 }

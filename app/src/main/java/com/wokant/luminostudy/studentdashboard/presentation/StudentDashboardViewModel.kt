@@ -1,0 +1,405 @@
+package com.wokant.luminostudy.studentdashboard.presentation
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.wokant.luminostudy.auth.domain.model.MobileContext
+import com.wokant.luminostudy.auth.domain.model.MobileRole
+import com.wokant.luminostudy.studentdashboard.data.StudentDashboardException
+import com.wokant.luminostudy.studentdashboard.domain.LoadStudentDashboard
+import com.wokant.luminostudy.studentdashboard.domain.StudentDashboard
+import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
+import com.wokant.luminostudy.studentdashboard.domain.StudentGrades
+import com.wokant.luminostudy.studentdashboard.domain.StudentAttendance
+import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters
+import com.wokant.luminostudy.studentdashboard.domain.DashboardSubject
+import com.wokant.luminostudy.studentdashboard.domain.StudentSubjectDetail
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+
+sealed interface StudentDashboardUiState {
+    data object Idle : StudentDashboardUiState
+    data object Loading : StudentDashboardUiState
+    data object Empty : StudentDashboardUiState
+    data class Success(val dashboard: StudentDashboard) : StudentDashboardUiState
+    data object Unauthorized : StudentDashboardUiState
+    data object Forbidden : StudentDashboardUiState
+    data object InvalidResponse : StudentDashboardUiState
+    data object NetworkUnavailable : StudentDashboardUiState
+    data object RequestFailed : StudentDashboardUiState
+}
+
+sealed interface StudentSubjectDetailUiState {
+    data object Idle : StudentSubjectDetailUiState
+    data object Loading : StudentSubjectDetailUiState
+    data class Success(val subject: StudentSubjectDetail) : StudentSubjectDetailUiState
+    data object Unauthorized : StudentSubjectDetailUiState
+    data object Forbidden : StudentSubjectDetailUiState
+    data object InvalidResponse : StudentSubjectDetailUiState
+    data object NetworkUnavailable : StudentSubjectDetailUiState
+    data object RequestFailed : StudentSubjectDetailUiState
+}
+
+sealed interface StudentSubjectsUiState {
+    data object Idle : StudentSubjectsUiState
+    data object Loading : StudentSubjectsUiState
+    data object Empty : StudentSubjectsUiState
+    data class Success(val subjects: List<DashboardSubject>) : StudentSubjectsUiState
+    data object Unauthorized : StudentSubjectsUiState
+    data object Forbidden : StudentSubjectsUiState
+    data object InvalidResponse : StudentSubjectsUiState
+    data object NetworkUnavailable : StudentSubjectsUiState
+    data object RequestFailed : StudentSubjectsUiState
+}
+
+sealed interface StudentScheduleUiState {
+    data object Idle : StudentScheduleUiState
+    data object Loading : StudentScheduleUiState
+    data object Empty : StudentScheduleUiState
+    data class Success(val entries: List<com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem>) : StudentScheduleUiState
+    data object Unauthorized : StudentScheduleUiState
+    data object Forbidden : StudentScheduleUiState
+    data object InvalidResponse : StudentScheduleUiState
+    data object NetworkUnavailable : StudentScheduleUiState
+    data object RequestFailed : StudentScheduleUiState
+}
+
+sealed interface StudentGradesUiState {
+    data object Idle : StudentGradesUiState
+    data object Loading : StudentGradesUiState
+    data class Empty(val grades: StudentGrades) : StudentGradesUiState
+    data class Success(val grades: StudentGrades) : StudentGradesUiState
+    data object Unauthorized : StudentGradesUiState
+    data object Forbidden : StudentGradesUiState
+    data object InvalidResponse : StudentGradesUiState
+    data object NetworkUnavailable : StudentGradesUiState
+    data object RequestFailed : StudentGradesUiState
+}
+
+sealed interface StudentAttendanceUiState {
+    data object Idle : StudentAttendanceUiState
+    data object Loading : StudentAttendanceUiState
+    data class Empty(val attendance: StudentAttendance) : StudentAttendanceUiState
+    data class Success(val attendance: StudentAttendance) : StudentAttendanceUiState
+    data object Unauthorized : StudentAttendanceUiState
+    data object Forbidden : StudentAttendanceUiState
+    data object InvalidResponse : StudentAttendanceUiState
+    data object NetworkUnavailable : StudentAttendanceUiState
+    data object RequestFailed : StudentAttendanceUiState
+}
+
+@HiltViewModel
+class StudentDashboardViewModel @Inject constructor(
+    private val loadStudentDashboard: LoadStudentDashboard
+) : ViewModel() {
+    private val mutableState = MutableStateFlow<StudentDashboardUiState>(StudentDashboardUiState.Idle)
+    val state: StateFlow<StudentDashboardUiState> = mutableState.asStateFlow()
+    private val mutableSubjectDetailState = MutableStateFlow<StudentSubjectDetailUiState>(StudentSubjectDetailUiState.Idle)
+    val subjectDetailState: StateFlow<StudentSubjectDetailUiState> = mutableSubjectDetailState.asStateFlow()
+    private val mutableSubjectsState = MutableStateFlow<StudentSubjectsUiState>(StudentSubjectsUiState.Idle)
+    val subjectsState: StateFlow<StudentSubjectsUiState> = mutableSubjectsState.asStateFlow()
+    private val mutableScheduleState = MutableStateFlow<StudentScheduleUiState>(StudentScheduleUiState.Idle)
+    val scheduleState: StateFlow<StudentScheduleUiState> = mutableScheduleState.asStateFlow()
+    private val mutableGradesState = MutableStateFlow<StudentGradesUiState>(StudentGradesUiState.Idle)
+    val gradesState: StateFlow<StudentGradesUiState> = mutableGradesState.asStateFlow()
+    private val mutableAttendanceState = MutableStateFlow<StudentAttendanceUiState>(StudentAttendanceUiState.Idle)
+    val attendanceState: StateFlow<StudentAttendanceUiState> = mutableAttendanceState.asStateFlow()
+    private var loadJob: Job? = null
+    private var subjectDetailJob: Job? = null
+    private var subjectsJob: Job? = null
+    private var scheduleJob: Job? = null
+    private var gradesJob: Job? = null
+    private var attendanceJob: Job? = null
+    private var activeSchoolId: String? = null
+    private var activeRole: MobileRole? = null
+
+    fun clear() {
+        loadJob?.cancel()
+        loadJob = null
+        subjectDetailJob?.cancel()
+        subjectDetailJob = null
+        subjectsJob?.cancel()
+        subjectsJob = null
+        scheduleJob?.cancel()
+        scheduleJob = null
+        clearGrades()
+        clearAttendance()
+        mutableState.value = StudentDashboardUiState.Idle
+        mutableSubjectDetailState.value = StudentSubjectDetailUiState.Idle
+        mutableSubjectsState.value = StudentSubjectsUiState.Idle
+        mutableScheduleState.value = StudentScheduleUiState.Idle
+        activeSchoolId = null
+        activeRole = null
+    }
+
+    private fun prepareContext(context: MobileContext) {
+        if (activeSchoolId != context.schoolId || activeRole != context.role) clear()
+        activeSchoolId = context.schoolId
+        activeRole = context.role
+    }
+
+    fun clearSchedule() {
+        scheduleJob?.cancel()
+        scheduleJob = null
+        mutableScheduleState.value = StudentScheduleUiState.Idle
+    }
+
+    fun clearGrades() {
+        gradesJob?.cancel()
+        gradesJob = null
+        mutableGradesState.value = StudentGradesUiState.Idle
+    }
+
+    fun clearAttendance() {
+        attendanceJob?.cancel()
+        attendanceJob = null
+        mutableAttendanceState.value = StudentAttendanceUiState.Idle
+    }
+
+    fun loadGrades(context: MobileContext, academicPeriodId: String? = null) {
+        prepareContext(context)
+        gradesJob?.cancel()
+        if (context.role != MobileRole.STUDENT) {
+            mutableGradesState.value = StudentGradesUiState.Idle
+            return
+        }
+        gradesJob = viewModelScope.launch {
+            mutableGradesState.value = StudentGradesUiState.Loading
+            try {
+                val coroutineContext = currentCoroutineContext()
+                loadStudentDashboard.loadGrades(StudentDashboardContext(context.schoolId), academicPeriodId).fold(
+                    onSuccess = { grades ->
+                        coroutineContext.ensureActive()
+                        mutableGradesState.value = if (grades.items.isEmpty()) StudentGradesUiState.Empty(grades)
+                        else StudentGradesUiState.Success(grades)
+                    },
+                    onFailure = { failure ->
+                        coroutineContext.ensureActive()
+                        mutableGradesState.value = failure.toGradesUiState()
+                    }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                mutableGradesState.value = StudentGradesUiState.RequestFailed
+            }
+        }
+    }
+
+    fun loadAttendance(context: MobileContext, academicPeriodId: String? = null) =
+        loadAttendance(context, StudentAttendanceFilters(academicPeriodId = academicPeriodId))
+
+    fun loadAttendance(context: MobileContext, filters: StudentAttendanceFilters) {
+        prepareContext(context)
+        attendanceJob?.cancel()
+        if (context.role != MobileRole.STUDENT) {
+            mutableAttendanceState.value = StudentAttendanceUiState.Idle
+            return
+        }
+        attendanceJob = viewModelScope.launch {
+            mutableAttendanceState.value = StudentAttendanceUiState.Loading
+            try {
+                val coroutineContext = currentCoroutineContext()
+                loadStudentDashboard.loadAttendance(StudentDashboardContext(context.schoolId), filters).fold(
+                    onSuccess = { attendance ->
+                        coroutineContext.ensureActive()
+                        mutableAttendanceState.value = if (attendance.items.isEmpty()) StudentAttendanceUiState.Empty(attendance)
+                        else StudentAttendanceUiState.Success(attendance)
+                    },
+                    onFailure = { failure ->
+                        coroutineContext.ensureActive()
+                        mutableAttendanceState.value = failure.toAttendanceUiState()
+                    }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                mutableAttendanceState.value = StudentAttendanceUiState.RequestFailed
+            }
+        }
+    }
+
+    fun clearSubjectDetail() {
+        subjectDetailJob?.cancel()
+        subjectDetailJob = null
+        mutableSubjectDetailState.value = StudentSubjectDetailUiState.Idle
+    }
+
+    fun loadSubjects(context: MobileContext) {
+        prepareContext(context)
+        subjectsJob?.cancel()
+        if (context.role != MobileRole.STUDENT) {
+            mutableSubjectsState.value = StudentSubjectsUiState.Idle
+            return
+        }
+        subjectsJob = viewModelScope.launch {
+            mutableSubjectsState.value = StudentSubjectsUiState.Loading
+            try {
+                val coroutineContext = currentCoroutineContext()
+                loadStudentDashboard.loadSubjects(StudentDashboardContext(context.schoolId)).fold(
+                    onSuccess = { subjects ->
+                        coroutineContext.ensureActive()
+                        mutableSubjectsState.value = if (subjects.isEmpty()) StudentSubjectsUiState.Empty
+                        else StudentSubjectsUiState.Success(subjects)
+                    },
+                    onFailure = { failure ->
+                        coroutineContext.ensureActive()
+                        mutableSubjectsState.value = failure.toSubjectsUiState()
+                    }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                mutableSubjectsState.value = StudentSubjectsUiState.RequestFailed
+            }
+        }
+    }
+
+    fun loadSchedule(context: MobileContext) {
+        prepareContext(context)
+        scheduleJob?.cancel()
+        if (context.role != MobileRole.STUDENT) {
+            mutableScheduleState.value = StudentScheduleUiState.Idle
+            return
+        }
+        scheduleJob = viewModelScope.launch {
+            mutableScheduleState.value = StudentScheduleUiState.Loading
+            try {
+                val coroutineContext = currentCoroutineContext()
+                loadStudentDashboard.loadSchedule(StudentDashboardContext(context.schoolId)).fold(
+                    onSuccess = { entries ->
+                        coroutineContext.ensureActive()
+                        mutableScheduleState.value = if (entries.isEmpty()) StudentScheduleUiState.Empty
+                        else StudentScheduleUiState.Success(entries)
+                    },
+                    onFailure = { failure ->
+                        coroutineContext.ensureActive()
+                        mutableScheduleState.value = failure.toScheduleUiState()
+                    }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                mutableScheduleState.value = StudentScheduleUiState.RequestFailed
+            }
+        }
+    }
+
+    fun loadSubjectDetail(context: MobileContext, assignmentId: String) {
+        prepareContext(context)
+        clearSubjectDetail()
+        if (context.role != MobileRole.STUDENT) return
+        subjectDetailJob = viewModelScope.launch {
+            mutableSubjectDetailState.value = StudentSubjectDetailUiState.Loading
+            try {
+                val coroutineContext = currentCoroutineContext()
+                loadStudentDashboard.loadSubjectDetail(StudentDashboardContext(context.schoolId), assignmentId).fold(
+                    onSuccess = { subject ->
+                        coroutineContext.ensureActive()
+                        mutableSubjectDetailState.value = StudentSubjectDetailUiState.Success(subject)
+                    },
+                    onFailure = { failure ->
+                        coroutineContext.ensureActive()
+                        mutableSubjectDetailState.value = failure.toSubjectDetailUiState()
+                    }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                mutableSubjectDetailState.value = StudentSubjectDetailUiState.RequestFailed
+            }
+        }
+    }
+
+    fun load(context: MobileContext) {
+        prepareContext(context)
+        loadJob?.cancel()
+        loadJob = null
+        if (context.role != MobileRole.STUDENT) {
+            mutableState.value = StudentDashboardUiState.Idle
+            return
+        }
+        loadJob = viewModelScope.launch {
+            mutableState.value = StudentDashboardUiState.Loading
+            try {
+                val coroutineContext = currentCoroutineContext()
+                loadStudentDashboard(StudentDashboardContext(context.schoolId)).fold(
+                    onSuccess = { dashboard ->
+                        coroutineContext.ensureActive()
+                        mutableState.value = if (dashboard.enrollments.isEmpty()) StudentDashboardUiState.Empty
+                        else StudentDashboardUiState.Success(dashboard)
+                    },
+                    onFailure = { failure ->
+                        coroutineContext.ensureActive()
+                        mutableState.value = failure.toUiState()
+                    }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                coroutineContext.ensureActive()
+                mutableState.value = StudentDashboardUiState.RequestFailed
+            }
+        }
+    }
+
+    private fun Throwable.toUiState(): StudentDashboardUiState = when ((this as? StudentDashboardException)?.failure) {
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Unauthorized -> StudentDashboardUiState.Unauthorized
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Forbidden -> StudentDashboardUiState.Forbidden
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.InvalidResponse -> StudentDashboardUiState.InvalidResponse
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.NetworkUnavailable -> StudentDashboardUiState.NetworkUnavailable
+        else -> StudentDashboardUiState.RequestFailed
+    }
+
+    private fun Throwable.toSubjectDetailUiState(): StudentSubjectDetailUiState = when ((this as? StudentDashboardException)?.failure) {
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Unauthorized -> StudentSubjectDetailUiState.Unauthorized
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Forbidden -> StudentSubjectDetailUiState.Forbidden
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.InvalidResponse -> StudentSubjectDetailUiState.InvalidResponse
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.NetworkUnavailable -> StudentSubjectDetailUiState.NetworkUnavailable
+        else -> StudentSubjectDetailUiState.RequestFailed
+    }
+
+    private fun Throwable.toSubjectsUiState(): StudentSubjectsUiState = when ((this as? StudentDashboardException)?.failure) {
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Unauthorized -> StudentSubjectsUiState.Unauthorized
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Forbidden -> StudentSubjectsUiState.Forbidden
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.InvalidResponse -> StudentSubjectsUiState.InvalidResponse
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.NetworkUnavailable -> StudentSubjectsUiState.NetworkUnavailable
+        else -> StudentSubjectsUiState.RequestFailed
+    }
+
+    private fun Throwable.toScheduleUiState(): StudentScheduleUiState = when ((this as? StudentDashboardException)?.failure) {
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Unauthorized -> StudentScheduleUiState.Unauthorized
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Forbidden -> StudentScheduleUiState.Forbidden
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.InvalidResponse -> StudentScheduleUiState.InvalidResponse
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.NetworkUnavailable -> StudentScheduleUiState.NetworkUnavailable
+        else -> StudentScheduleUiState.RequestFailed
+    }
+
+    private fun Throwable.toGradesUiState(): StudentGradesUiState = when ((this as? StudentDashboardException)?.failure) {
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Unauthorized -> StudentGradesUiState.Unauthorized
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Forbidden -> StudentGradesUiState.Forbidden
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.InvalidResponse -> StudentGradesUiState.InvalidResponse
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.NetworkUnavailable -> StudentGradesUiState.NetworkUnavailable
+        else -> StudentGradesUiState.RequestFailed
+    }
+
+    private fun Throwable.toAttendanceUiState(): StudentAttendanceUiState = when ((this as? StudentDashboardException)?.failure) {
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Unauthorized -> StudentAttendanceUiState.Unauthorized
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Forbidden -> StudentAttendanceUiState.Forbidden
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.InvalidResponse -> StudentAttendanceUiState.InvalidResponse
+        com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.NetworkUnavailable -> StudentAttendanceUiState.NetworkUnavailable
+        else -> StudentAttendanceUiState.RequestFailed
+    }
+}

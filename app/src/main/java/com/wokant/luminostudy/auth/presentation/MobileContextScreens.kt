@@ -40,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,6 +94,12 @@ import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.designsystem.brand.LuminoLogo
+import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardScreen
+import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
+import com.wokant.luminostudy.studentdashboard.presentation.StudentGradesScreen
+import com.wokant.luminostudy.studentdashboard.presentation.StudentAttendanceScreen
+import com.wokant.luminostudy.studentdashboard.presentation.StudentScheduleScreen
+import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectsScreen
 
 @Composable
 fun MobileContextLoadingScreen() {
@@ -373,7 +380,8 @@ fun RolePortalScreen(
     institution: SchoolMembership,
     loginViewModel: LoginViewModel,
     onChangeInstitution: () -> Unit,
-    onChangeRole: () -> Unit
+    onChangeRole: () -> Unit,
+    studentDashboardViewModel: StudentDashboardViewModel? = null
 ) {
     val primaryDestinations = remember(context.role) {
         when (context.role) {
@@ -410,6 +418,21 @@ fun RolePortalScreen(
     val selectedDestination = if (showingMore || primaryDestinations.none { it.title == currentDestination.title }) {
         MoreDestination
     } else currentDestination
+
+    LaunchedEffect(context.schoolId, currentDestination.title, showingMore) {
+        if (!showingMore && context.role == MobileRole.STUDENT && currentDestination.title == SubjectsDestination.title) {
+            studentDashboardViewModel?.loadSubjects(context)
+        }
+        if (!showingMore && context.role == MobileRole.STUDENT && currentDestination.title == ScheduleDestination.title) {
+            studentDashboardViewModel?.loadSchedule(context)
+        }
+        if (!showingMore && context.role == MobileRole.STUDENT && currentDestination.title == GradesDestination.title) {
+            studentDashboardViewModel?.loadGrades(context)
+        }
+        if (!showingMore && context.role == MobileRole.STUDENT && currentDestination.title == AttendanceDestination.title) {
+            studentDashboardViewModel?.loadAttendance(context)
+        }
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding(),
@@ -559,6 +582,64 @@ fun RolePortalScreen(
                         }
                     }
                 }
+            } else if (
+                !showingMore && context.role == MobileRole.STUDENT &&
+                currentDestination.title == HomeDestination.title && studentDashboardViewModel != null
+            ) {
+                val dashboardState by studentDashboardViewModel.state.collectAsState()
+                StudentDashboardScreen(
+                    state = dashboardState,
+                    institutionName = institution.schoolName,
+                    onRetry = { studentDashboardViewModel.load(context) },
+                    modifier = Modifier.weight(1f)
+                )
+            } else if (
+                !showingMore && context.role == MobileRole.STUDENT &&
+                currentDestination.title == SubjectsDestination.title && studentDashboardViewModel != null
+            ) {
+                val subjectsState by studentDashboardViewModel.subjectsState.collectAsState()
+                val detailState by studentDashboardViewModel.subjectDetailState.collectAsState()
+                StudentSubjectsScreen(
+                    subjectsState = subjectsState,
+                    detailState = detailState,
+                    onOpenSubject = { assignmentId -> studentDashboardViewModel.loadSubjectDetail(context, assignmentId) },
+                    onBack = { studentDashboardViewModel.clearSubjectDetail() },
+                    onRetry = { assignmentId -> studentDashboardViewModel.loadSubjectDetail(context, assignmentId) },
+                    modifier = Modifier.weight(1f)
+                )
+            } else if (
+                !showingMore && context.role == MobileRole.STUDENT &&
+                currentDestination.title == ScheduleDestination.title && studentDashboardViewModel != null
+            ) {
+                val scheduleState by studentDashboardViewModel.scheduleState.collectAsState()
+                StudentScheduleScreen(
+                    state = scheduleState,
+                    onRetry = { studentDashboardViewModel.loadSchedule(context) },
+                    onClear = studentDashboardViewModel::clearSchedule,
+                    modifier = Modifier.weight(1f)
+                )
+            } else if (
+                !showingMore && context.role == MobileRole.STUDENT &&
+                currentDestination.title == GradesDestination.title && studentDashboardViewModel != null
+            ) {
+                val gradesState by studentDashboardViewModel.gradesState.collectAsState()
+                StudentGradesScreen(
+                    state = gradesState,
+                    onPeriodSelected = { periodId -> studentDashboardViewModel.loadGrades(context, periodId) },
+                    onRetry = { studentDashboardViewModel.loadGrades(context) },
+                    modifier = Modifier.weight(1f)
+                )
+            } else if (
+                !showingMore && context.role == MobileRole.STUDENT &&
+                currentDestination.title == AttendanceDestination.title && studentDashboardViewModel != null
+            ) {
+                val attendanceState by studentDashboardViewModel.attendanceState.collectAsState()
+                StudentAttendanceScreen(
+                    state = attendanceState,
+                    onPeriodSelected = { periodId -> studentDashboardViewModel.loadAttendance(context, periodId) },
+                    onRetry = { studentDashboardViewModel.loadAttendance(context) },
+                    modifier = Modifier.weight(1f)
+                )
             } else {
                 Card(
                     modifier = Modifier.fillMaxWidth(),

@@ -216,6 +216,67 @@ class Mob23ContextScreensTest {
     }
 
     @Test
+    fun capturesContextSelectionParityMatrixForSpanishEnglishAndBothThemes() {
+        val user = syntheticUser().copy(
+            firstName = "Cuenta",
+            lastName = "Sintética",
+            memberships = listOf(
+                SchoolMembership(
+                    "synthetic-north",
+                    "Institución sintética norte",
+                    setOf(MobileRole.STUDENT, MobileRole.TEACHER)
+                ),
+                SchoolMembership(
+                    "synthetic-south",
+                    "Institución sintética sur",
+                    setOf(MobileRole.GUARDIAN)
+                )
+            )
+        )
+        val institution = user.memberships.first()
+        var language by mutableStateOf("es")
+        var darkTheme by mutableStateOf(false)
+        var screen by mutableStateOf(SelectorScreen.INSTITUTIONS)
+
+        compose.setContent {
+            val localizedContext = if (language == "es") spanishContext else englishContext
+            CompositionLocalProvider(
+                LocalContext provides localizedContext,
+                LocalConfiguration provides localizedContext.resources.configuration
+            ) {
+                LuminoStudyTheme(darkTheme = darkTheme) {
+                    when (screen) {
+                        SelectorScreen.INSTITUTIONS -> InstitutionSelectionScreen(user, user.memberships, {}, {})
+                        SelectorScreen.ROLES -> RoleSelectionScreen(user, institution, {}, {}, {})
+                    }
+                }
+            }
+        }
+
+        for (selectedLanguage in listOf("es", "en")) {
+            language = selectedLanguage
+            for (dark in listOf(false, true)) {
+                darkTheme = dark
+                val appearance = if (dark) "dark" else "light"
+                for (selectedScreen in listOf(SelectorScreen.INSTITUTIONS, SelectorScreen.ROLES)) {
+                    screen = selectedScreen
+                    compose.waitForIdle()
+                    val expectedTitle = when (selectedScreen) {
+                        SelectorScreen.INSTITUTIONS -> if (selectedLanguage == "es") "Selecciona tu institución" else "Select your institution"
+                        SelectorScreen.ROLES -> if (selectedLanguage == "es") "Selecciona tu espacio" else "Choose your space"
+                    }
+                    compose.onNodeWithText(expectedTitle).assertIsDisplayed()
+                    compose.onNodeWithText("Cuenta Sintética").assertIsDisplayed()
+                    compose.onNodeWithText("Institución sintética norte").assertIsDisplayed()
+                    assertLanguageSelectorAbsent()
+                    val screenName = if (selectedScreen == SelectorScreen.INSTITUTIONS) "institutions" else "profiles"
+                    saveParityScreenshot("android-$screenName-$selectedLanguage-$appearance.png")
+                }
+            }
+        }
+    }
+
+    @Test
     fun guardianNavigationBarKeepsFullLabelAndDesignSystemSurfaceInBothThemes() {
         val user = syntheticUser()
         val school = user.memberships.last()
@@ -321,6 +382,21 @@ class Mob23ContextScreensTest {
             put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
             put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/LuminoStudy-I18N-Mobile-20261130-final")
+        }
+        val uri = checkNotNull(context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        context.contentResolver.openOutputStream(uri).use { output ->
+            checkNotNull(output)
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+        }
+        bitmap.recycle()
+    }
+
+    private fun saveParityScreenshot(fileName: String) {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/LuminoStudy-Context-Parity-20261130-aligned")
         }
         val uri = checkNotNull(context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
