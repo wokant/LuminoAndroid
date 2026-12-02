@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -49,7 +50,7 @@ class StudentDashboardLiveUiTest {
         val schoolName = liveContext.getString("schoolName")
         val assignmentId = liveContext.getString("assignmentId")
 
-        EVIDENCE_NAMES.forEach { name ->
+        evidenceNames.forEach { name ->
             check(!File(appContext.filesDir, name).exists()) { "Refusing to overwrite prior UI evidence" }
         }
 
@@ -93,6 +94,18 @@ class StudentDashboardLiveUiTest {
         capture("dashboard")
         compose.onNodeWithTag("student-dashboard-content").performScrollToIndex(7)
         compose.onNodeWithTag("student-dashboard-section-summary").assertExists()
+        val dashboardViewport = compose.onAllNodesWithTag("student-dashboard-content")
+            .fetchSemanticsNodes().single().boundsInRoot
+        val summaryCard = compose.onAllNodesWithTag("student-dashboard-section-summary")
+            .fetchSemanticsNodes().single().boundsInRoot
+        val bottomNavigation = compose.onAllNodesWithTag("portalNavigationBar")
+            .fetchSemanticsNodes().single().boundsInRoot
+        check(summaryCard.top >= dashboardViewport.top) {
+            "The complete final dashboard card must remain inside the dashboard viewport"
+        }
+        check(summaryCard.bottom <= bottomNavigation.top) {
+            "The complete final dashboard card must scroll above the persistent bottom navigation"
+        }
         capture("dashboard-bottom")
 
         tapLocalized("Asignaturas", "Subjects", role = Role.Tab)
@@ -109,6 +122,19 @@ class StudentDashboardLiveUiTest {
         tapLocalized("Horario", "Schedule", role = Role.Tab)
         waitForTag("student-schedule-content")
         compose.onNodeWithTag("student-schedule-content").assertExists()
+        val scheduleViewport = compose.onAllNodesWithTag("student-schedule-content")
+            .fetchSemanticsNodes().single().boundsInRoot
+        val minimumControlInset = 8f * compose.activity.resources.displayMetrics.density
+        val previousDayBounds = compose.onAllNodesWithTag("student-schedule-previous-day")
+            .fetchSemanticsNodes().single().boundsInRoot
+        val nextDayBounds = compose.onAllNodesWithTag("student-schedule-next-day")
+            .fetchSemanticsNodes().single().boundsInRoot
+        check(previousDayBounds.left >= scheduleViewport.left + minimumControlInset) {
+            "Previous-day control must remain inside the schedule viewport with a safe left inset"
+        }
+        check(nextDayBounds.right <= scheduleViewport.right - minimumControlInset) {
+            "Next-day control must remain inside the schedule viewport with a safe right inset"
+        }
         var syntheticScheduleVisible = false
         for (dayOffset in 0..6) {
             if (compose.onAllNodesWithText("Synthetic Mobile Room 9A", substring = true)
@@ -198,16 +224,14 @@ class StudentDashboardLiveUiTest {
         target.performClick()
     }
 
+    private val evidenceNames: List<String>
+        get() = EVIDENCE_SCREENS.map { screen -> "lumino-sec53a-ui-android-$screen.png" }
+
     private companion object {
         const val LIVE_CONTEXT_FILE_NAME = "lumino-student-dashboard-live-context.json"
-        val EVIDENCE_NAMES = listOf(
-            "lumino-sec53a-ui-android-dashboard.png",
-            "lumino-sec53a-ui-android-dashboard-bottom.png",
-            "lumino-sec53a-ui-android-subjects.png",
-            "lumino-sec53a-ui-android-subject-detail.png",
-            "lumino-sec53a-ui-android-schedule.png",
-            "lumino-sec53a-ui-android-grades.png",
-            "lumino-sec53a-ui-android-attendance.png",
+        val EVIDENCE_SCREENS = listOf(
+            "dashboard", "dashboard-bottom", "subjects", "subject-detail",
+            "schedule", "grades", "attendance"
         )
     }
 }
