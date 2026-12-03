@@ -591,6 +591,7 @@ fun RolePortalScreen(
                     state = dashboardState,
                     institutionName = institution.schoolName,
                     onRetry = { studentDashboardViewModel.load(context) },
+                    onRefresh = { studentDashboardViewModel.refresh(context) },
                     modifier = Modifier.weight(1f)
                 )
             } else if (

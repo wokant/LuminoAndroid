@@ -72,6 +72,53 @@ class StudentDashboardViewModelTest {
     }
 
     @Test
+    fun refreshKeepsCurrentDashboardVisibleAndDoesNotStartDuplicateRequests() = runTest(dispatcher) {
+        val updatedDashboard = dashboardWithEnrollment.copy(studentName = "Updated Synthetic Student")
+        val responseGate = CompletableDeferred<Result<StudentDashboard>>()
+        val repository = QueuedDashboardRepository(
+            { Result.success(dashboardWithEnrollment) },
+            { responseGate.await() }
+        )
+        val viewModel = StudentDashboardViewModel(LoadStudentDashboard(repository))
+        val student = MobileContext("school-synthetic", MobileRole.STUDENT)
+
+        viewModel.load(student)
+        advanceUntilIdle()
+        assertEquals(StudentDashboardUiState.Success(dashboardWithEnrollment), viewModel.state.value)
+
+        viewModel.refresh(student)
+        runCurrent()
+        assertEquals(StudentDashboardUiState.Refreshing(dashboardWithEnrollment), viewModel.state.value)
+        viewModel.refresh(student)
+        runCurrent()
+        assertEquals("Refresh must not start a second request while the first is active", 2, repository.requestCount)
+        assertEquals("Refreshing must retain the existing academic content", dashboardWithEnrollment,
+            (viewModel.state.value as StudentDashboardUiState.Refreshing).dashboard)
+
+        responseGate.complete(Result.success(updatedDashboard))
+        advanceUntilIdle()
+        assertEquals(StudentDashboardUiState.Success(updatedDashboard), viewModel.state.value)
+    }
+
+    @Test
+    fun transientRefreshFailureRestoresPreviouslyVisibleDashboard() = runTest(dispatcher) {
+        val repository = QueuedDashboardRepository(
+            Result.success(dashboardWithEnrollment),
+            Result.failure(StudentDashboardException(StudentDashboardFailure.NetworkUnavailable))
+        )
+        val viewModel = StudentDashboardViewModel(LoadStudentDashboard(repository))
+        val student = MobileContext("school-synthetic", MobileRole.STUDENT)
+
+        viewModel.load(student)
+        advanceUntilIdle()
+        viewModel.refresh(student)
+        advanceUntilIdle()
+
+        assertEquals(StudentDashboardUiState.Success(dashboardWithEnrollment), viewModel.state.value)
+        assertEquals(2, repository.requestCount)
+    }
+
+    @Test
     fun gradesAndAttendanceExposeEmptyAndFailureStatesAndClearOnRoleChange() = runTest(dispatcher) {
         val repository = FakeAcademicRepository(
             grades = Result.success(StudentGrades(false, null, emptyList(), emptyList(), emptyList())),
@@ -138,6 +185,23 @@ class StudentDashboardViewModelTest {
 
     private class FakeRepository(private val dashboard: StudentDashboard) : StudentDashboardRepository {
         override suspend fun load(context: StudentDashboardContext): Result<StudentDashboard> = Result.success(dashboard)
+    }
+
+    private class QueuedDashboardRepository(
+        vararg responses: suspend () -> Result<StudentDashboard>
+    ) : StudentDashboardRepository {
+        private val queuedResponses = ArrayDeque(responses.toList())
+        var requestCount = 0
+            private set
+
+        constructor(first: Result<StudentDashboard>, second: Result<StudentDashboard>) : this(
+            { first }, { second }
+        )
+
+        override suspend fun load(context: StudentDashboardContext): Result<StudentDashboard> {
+            requestCount += 1
+            return queuedResponses.removeFirst().invoke()
+        }
     }
 
     private class FakeAcademicRepository(
