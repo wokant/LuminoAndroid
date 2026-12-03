@@ -604,6 +604,7 @@ fun RolePortalScreen(
                     detailState = detailState,
                     onOpenSubject = { assignmentId -> studentDashboardViewModel.loadSubjectDetail(context, assignmentId) },
                     onBack = { studentDashboardViewModel.clearSubjectDetail() },
+                    onRetrySubjects = { studentDashboardViewModel.loadSubjects(context) },
                     onRetry = { assignmentId -> studentDashboardViewModel.loadSubjectDetail(context, assignmentId) },
                     modifier = Modifier.weight(1f)
                 )
