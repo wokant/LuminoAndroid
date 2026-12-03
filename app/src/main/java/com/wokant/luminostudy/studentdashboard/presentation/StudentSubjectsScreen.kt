@@ -40,13 +40,19 @@ fun StudentSubjectsScreen(
     detailState: StudentSubjectDetailUiState,
     onOpenSubject: (String) -> Unit,
     onBack: () -> Unit,
+    onRetrySubjects: () -> Unit,
     onRetry: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedAssignmentId by rememberSaveable { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) { onDispose { onBack() } }
     when (detailState) {
-        StudentSubjectDetailUiState.Idle -> SubjectList(subjectsState, { id -> selectedAssignmentId = id; onOpenSubject(id) }, modifier)
+        StudentSubjectDetailUiState.Idle -> SubjectList(
+            state = subjectsState,
+            onOpen = { id -> selectedAssignmentId = id; onOpenSubject(id) },
+            onRetry = onRetrySubjects,
+            modifier = modifier
+        )
         StudentSubjectDetailUiState.Loading -> Column {
             OutlinedButton(onClick = { selectedAssignmentId = null; onBack() }, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text(stringResource(R.string.subject_back)) }
             SubjectLoading(modifier)
@@ -57,7 +63,12 @@ fun StudentSubjectsScreen(
 }
 
 @Composable
-private fun SubjectList(state: StudentSubjectsUiState, onOpen: (String) -> Unit, modifier: Modifier) {
+private fun SubjectList(
+    state: StudentSubjectsUiState,
+    onOpen: (String) -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier
+) {
     when (state) {
         StudentSubjectsUiState.Idle, StudentSubjectsUiState.Loading -> SubjectLoading(modifier)
         StudentSubjectsUiState.Empty -> SubjectMessage(R.string.dashboard_no_subjects, modifier)
@@ -81,11 +92,11 @@ private fun SubjectList(state: StudentSubjectsUiState, onOpen: (String) -> Unit,
                 }
             }
         }
-        StudentSubjectsUiState.Unauthorized -> SubjectMessage(R.string.dashboard_error_unauthorized, modifier)
-        StudentSubjectsUiState.Forbidden -> SubjectMessage(R.string.subject_access_denied, modifier)
-        StudentSubjectsUiState.InvalidResponse -> SubjectMessage(R.string.dashboard_error_invalid_response, modifier)
-        StudentSubjectsUiState.NetworkUnavailable -> SubjectMessage(R.string.dashboard_error_network, modifier)
-        StudentSubjectsUiState.RequestFailed -> SubjectMessage(R.string.dashboard_error_request, modifier)
+        StudentSubjectsUiState.Unauthorized -> SubjectListFailure(R.string.dashboard_error_unauthorized, onRetry, modifier)
+        StudentSubjectsUiState.Forbidden -> SubjectListFailure(R.string.subject_access_denied, onRetry, modifier)
+        StudentSubjectsUiState.InvalidResponse -> SubjectListFailure(R.string.dashboard_error_invalid_response, onRetry, modifier)
+        StudentSubjectsUiState.NetworkUnavailable -> SubjectListFailure(R.string.dashboard_error_network, onRetry, modifier)
+        StudentSubjectsUiState.RequestFailed -> SubjectListFailure(R.string.dashboard_error_request, onRetry, modifier)
     }
 }
 
@@ -158,6 +169,20 @@ private fun SubjectLoading(modifier: Modifier) {
 private fun SubjectMessage(message: Int, modifier: Modifier) {
     Column(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(stringResource(message), style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+@Composable
+private fun SubjectListFailure(message: Int, onRetry: () -> Unit, modifier: Modifier) {
+    Column(
+        modifier = modifier.fillMaxSize().padding(20.dp).testTag("student-subjects-error"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(stringResource(message), style = MaterialTheme.typography.bodyLarge)
+        Button(onClick = onRetry, modifier = Modifier.fillMaxWidth().testTag("student-subjects-retry")) {
+            Text(stringResource(R.string.retry))
+        }
     }
 }
 
