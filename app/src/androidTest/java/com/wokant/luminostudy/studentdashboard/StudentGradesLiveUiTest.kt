@@ -6,6 +6,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -85,6 +86,7 @@ class StudentGradesLiveUiTest {
             compose.onNodeWithText("Synthetic Period 1").performClick()
             compose.waitForIdle()
             compose.onNodeWithTag("student-grades-content").assertExists()
+            compose.onNodeWithTag("student-grades-period-filter").assertTextContains("Synthetic Period 1")
             compose.onNodeWithText("Synthetic Mobile Quiz 1").assertExists()
             compose.onNodeWithText("Synthetic pedagogical feedback for the mobile student.").assertExists()
             capture("grades-period-filtered.png")

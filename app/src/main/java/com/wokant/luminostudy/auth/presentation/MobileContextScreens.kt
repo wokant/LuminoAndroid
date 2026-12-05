@@ -627,8 +627,9 @@ fun RolePortalScreen(
                 val gradesState by studentDashboardViewModel.gradesState.collectAsState()
                 StudentGradesScreen(
                     state = gradesState,
+                    selectionScopeKey = "${context.schoolId}:${context.role.name}",
                     onPeriodSelected = { periodId -> studentDashboardViewModel.loadGrades(context, periodId) },
-                    onRetry = { studentDashboardViewModel.loadGrades(context) },
+                    onRetry = { periodId -> studentDashboardViewModel.loadGrades(context, periodId) },
                     modifier = Modifier.weight(1f)
                 )
             } else if (

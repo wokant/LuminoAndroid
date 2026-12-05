@@ -137,7 +137,12 @@ function validateEvidenceDirectory() {
 }
 
 function verifyCandidate() {
-  if (androidBranch !== 'codex/sprint01-android-grades' || androidSha !== '4da51d6d0e44f78cfb07b5b619e2371d774dbdd0') {
+  const originalCandidate = androidBranch === 'codex/sprint01-android-grades'
+    && androidSha === '4da51d6d0e44f78cfb07b5b619e2371d774dbdd0';
+  const periodDisplayCandidate = androidBranch === 'codex/sprint01-android-grades-period-display'
+    && run('git', ['-C', root, 'merge-base', 'HEAD', 'origin/develop']).stdout.trim()
+      === 'aff58786ca89c2caec07060bb4d58db43ab84b72';
+  if (!originalCandidate && !periodDisplayCandidate) {
     throw new Error('android-candidate-sha-or-branch-mismatch');
   }
   if (backendSha !== '8d44bbbe33e0fd93e060fc2172fe4719a79a904d') throw new Error('backend-sha-mismatch');
@@ -150,6 +155,11 @@ function verifyCandidate() {
     '?? scripts/test-support/ls-sp01-08-grades-fixture.mjs',
     '?? scripts/test-support/ls-sp01-08-backend-entrypoint.ts',
     '?? scripts/test-support/',
+    ' M app/src/main/java/com/wokant/luminostudy/studentdashboard/presentation/StudentAcademicScreens.kt',
+    ' M app/src/main/java/com/wokant/luminostudy/auth/presentation/MobileContextScreens.kt',
+    ' M app/src/androidTest/java/com/wokant/luminostudy/studentdashboard/StudentGradesLiveUiTest.kt',
+    ' M app/src/androidTest/java/com/wokant/luminostudy/studentdashboard/StudentAcademicScreensAcceptanceTest.kt',
+    ' M scripts/run-ls-sp01-08-android-grades.mjs',
   ]);
   if (dirty.some((line) => !allowed.has(line))) throw new Error('unexpected-worktree-diff');
 }
