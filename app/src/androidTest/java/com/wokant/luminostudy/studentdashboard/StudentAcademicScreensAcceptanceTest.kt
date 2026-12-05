@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -128,13 +129,17 @@ class StudentAcademicScreensAcceptanceTest {
     fun gradesStatesAndPeriodFilterAreAccessibleAndRetryable() {
         var state by mutableStateOf<StudentGradesUiState>(StudentGradesUiState.Loading)
         var selectedPeriod: String? = null
+        var retryPeriod: String? = null
         var retries = 0
         compose.setContent {
             LuminoStudyTheme {
                 StudentGradesScreen(
                     state = state,
-                    onPeriodSelected = { selectedPeriod = it },
-                    onRetry = { retries++ },
+                    onPeriodSelected = {
+                        selectedPeriod = it
+                        state = StudentGradesUiState.Loading
+                    },
+                    onRetry = { periodId -> retries++; retryPeriod = periodId },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -153,7 +158,20 @@ class StudentAcademicScreensAcceptanceTest {
         compose.onNodeWithText("Synthetic pedagogical feedback").assertExists()
         compose.onNodeWithTag("student-grades-period-filter").assertHasClickAction().performClick()
         compose.onNodeWithText("First term").performClick()
-        compose.runOnIdle { assertEquals("synthetic-period", selectedPeriod) }
+        compose.runOnIdle {
+            assertEquals("synthetic-period", selectedPeriod)
+            state = StudentGradesUiState.Loading
+        }
+        compose.onNodeWithText(context.getString(R.string.student_grades_loading)).assertExists()
+        compose.runOnIdle { state = StudentGradesUiState.Success(syntheticGrades()) }
+        compose.onNodeWithTag("student-grades-period-filter").assertTextContains("First term")
+
+        compose.runOnIdle { state = StudentGradesUiState.NetworkUnavailable }
+        compose.onNodeWithTag("student-academic-retry").assertHasClickAction().performClick()
+        compose.runOnIdle {
+            assertEquals(2, retries)
+            assertEquals("synthetic-period", retryPeriod)
+        }
     }
 
     @Test

@@ -158,6 +158,7 @@ function verifyCandidate() {
     ' M app/src/main/java/com/wokant/luminostudy/studentdashboard/presentation/StudentAcademicScreens.kt',
     ' M app/src/main/java/com/wokant/luminostudy/auth/presentation/MobileContextScreens.kt',
     ' M app/src/androidTest/java/com/wokant/luminostudy/studentdashboard/StudentGradesLiveUiTest.kt',
+    ' M app/src/androidTest/java/com/wokant/luminostudy/studentdashboard/StudentAcademicScreensAcceptanceTest.kt',
     ' M scripts/run-ls-sp01-08-android-grades.mjs',
   ]);
   if (dirty.some((line) => !allowed.has(line))) throw new Error('unexpected-worktree-diff');
