@@ -37,28 +37,32 @@ import java.util.Locale
 @Composable
 fun StudentGradesScreen(
     state: StudentGradesUiState,
+    selectionScopeKey: String = "",
     onPeriodSelected: (String?) -> Unit,
-    onRetry: () -> Unit,
+    onRetry: (String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var selectedPeriod by rememberSaveable(selectionScopeKey) { mutableStateOf<String?>(null) }
     when (state) {
         StudentGradesUiState.Idle, StudentGradesUiState.Loading -> LoadingScreen(R.string.student_grades_loading, modifier)
-        is StudentGradesUiState.Success -> GradesContent(state.grades, onPeriodSelected, modifier)
+        is StudentGradesUiState.Success -> GradesContent(state.grades, selectedPeriod, { periodId ->
+            selectedPeriod = periodId
+            onPeriodSelected(periodId)
+        }, modifier)
         is StudentGradesUiState.Empty -> EmptyScreen(
             title = R.string.nav_grades,
             message = if (state.grades.hasActiveEnrollment) R.string.student_grades_empty else R.string.student_grades_no_enrollment,
             modifier = modifier,
             showReset = state.grades.periods.isNotEmpty(),
-            onReset = { onPeriodSelected(null) }
+            onReset = { selectedPeriod = null; onPeriodSelected(null) }
         )
-        else -> FailureScreen(state.gradesFailureMessage(), R.string.nav_grades, onRetry, modifier)
+        else -> FailureScreen(state.gradesFailureMessage(), R.string.nav_grades, { onRetry(selectedPeriod) }, modifier)
     }
 }
 
 @Composable
-private fun GradesContent(grades: StudentGrades, onPeriodSelected: (String?) -> Unit, modifier: Modifier) {
+private fun GradesContent(grades: StudentGrades, selectedPeriod: String?, onPeriodSelected: (String?) -> Unit, modifier: Modifier) {
     var expanded by remember { mutableStateOf(false) }
-    var selectedPeriod by rememberSaveable { mutableStateOf<String?>(null) }
     LazyColumn(
         modifier = modifier.fillMaxSize().testTag("student-grades-content"),
         contentPadding = PaddingValues(16.dp),
@@ -73,12 +77,12 @@ private fun GradesContent(grades: StudentGrades, onPeriodSelected: (String?) -> 
                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.student_academic_all_periods)) },
-                            onClick = { selectedPeriod = null; expanded = false; onPeriodSelected(null) }
+                            onClick = { expanded = false; onPeriodSelected(null) }
                         )
                         grades.periods.forEach { period ->
                             DropdownMenuItem(
                                 text = { Text(period.name) },
-                                onClick = { selectedPeriod = period.id; expanded = false; onPeriodSelected(period.id) }
+                                onClick = { expanded = false; onPeriodSelected(period.id) }
                             )
                         }
                     }
