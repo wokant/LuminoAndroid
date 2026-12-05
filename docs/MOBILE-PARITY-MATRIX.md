@@ -1,5 +1,13 @@
 # Lumino Study — matriz de paridad móvil
 
+## LS-SP01-08 Calificaciones — aceptación local (2026-12-05)
+
+QA PASS integral local y Security GO integral local para Web, iOS y Android. Android carga/filtro: `7e5eece07d9a46c8b4413e2e73c80345` (Grades HTTP 200×2, fixture filtrada, capturas); Retry: `f6585dc2461c4ee39652d2f7d41b6cfe` (503 → tap real → 200, JUnit 1/1, exit 0, cleanup propio). iOS: `1467f96c37be4abbb108384383ec6826` y `594540539f9e431f82160a313ec212bb`. Web: `5b7da0724eb0462c9e8db55bbc5d3db6` (Grades 200×2, correlación Backend y captura filtrada). La fixture sintética comparte Quiz 1, Mathematics, Period 1, 4.5/5 y comentario pedagógico; IDs son únicos por ejecución.
+
+Limitaciones documentales no bloqueantes: el resumen Android de carga/filtro registra `testCount:0` junto con marcador JUnit PASS, `resultOk:true`, exit 0, etapa completa, capturas y HTTP 200×2; no se conservó stdout/XML y el origen del cero no es recuperable. Web tuvo un falso negativo en el registro de backend detenido; postcheck verificó puerto CLOSED y retiro del contenedor propio. Calificaciones queda técnicamente aceptada localmente, pendiente Pre-CI e integración. No acreditar 8 SP antes del merge; Asistencia no iniciada.
+
+Evidencias restringidas bajo `QA-Evidence/Sprint01/{iOS,Android,Web}/LS-SP01-08/`.
+
 **Corte:** 2026-11-30 (America/Bogota)
 **Alcance:** punto de sincronización MOB.2.3.PARITY, con evidencia local de Android y referencia aprobada MOB.1.3 de iOS.
 **Estados permitidos:** `PARITY_CONFIRMED`, `ANDROID_PENDING`, `IOS_PENDING`, `NATIVE_DIFFERENCE`, `VALIDATION_PENDING`, `NOT_IN_SCOPE`.
