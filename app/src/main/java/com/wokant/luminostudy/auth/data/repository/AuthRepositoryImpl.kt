@@ -46,6 +46,22 @@ class AuthRepositoryImpl @Inject constructor(
     private val authTransitionMutex = Mutex()
     private var sessionEpoch = 0L
 
+    init {
+        tokenManager.addSessionInvalidationListener(::clearSessionAfterTokenInvalidation)
+    }
+
+    private fun clearSessionAfterTokenInvalidation(invalidatedGeneration: Long) {
+        synchronized(stateLock) {
+            val currentTokens = tokenManager.snapshot()
+            if (currentTokens.generation != invalidatedGeneration ||
+                currentTokens.access != null || currentTokens.refresh != null
+            ) return
+            sessionEpoch += 1
+            mutableSession.value = null
+            contextStore?.clear()
+        }
+    }
+
     override suspend fun login(email: String, password: String): SessionUser = authTransitionMutex.withLock {
         val (operationEpoch, previousCredentials) = synchronized(stateLock) {
             sessionEpoch += 1

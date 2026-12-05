@@ -12,6 +12,9 @@ import com.wokant.luminostudy.auth.domain.model.MobileContext
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
+import com.wokant.luminostudy.studentdashboard.data.StudentDashboardRemoteRepository
+import com.wokant.luminostudy.studentdashboard.data.remote.StudentDashboardApi
+import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
 import com.wokant.luminostudy.network.ApiFailure
 import com.wokant.luminostudy.network.SessionRefreshUnavailableException
 import com.wokant.luminostudy.network.AuthTokenInterceptor
@@ -31,6 +34,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Before
@@ -88,6 +92,90 @@ class SessionNetworkingTest {
         } finally {
             executor.shutdownNow()
         }
+    }
+
+    @Test
+    fun rejectedRefreshFromAcademicRequestInvalidatesRepositorySessionAndContext() = runBlocking {
+        val contextStore = InMemoryMobileContextStore()
+        server.enqueue(loginResponse("expired-access", "revoked-refresh"))
+        server.enqueue(profileResponse("user-a", "student@example.test", "school-a"))
+        val authRepository = repository(contextStore)
+        val signedInUser = authRepository.login("student@example.test", "synthetic-password")
+        assertNotNull(authRepository.session.value)
+        assertEquals(signedInUser, authRepository.session.value)
+        contextStore.write("user-a", MobileContext("school-a", MobileRole.STUDENT))
+
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setResponseCode(401))
+        val api = retrofit(server.url("/api/v1/").toString(), sessionClient()).create(StudentDashboardApi::class.java)
+        val dashboardRepository = StudentDashboardRemoteRepository(api)
+
+        val result = dashboardRepository.load(StudentDashboardContext("school-a"))
+
+        assertTrue(result.isFailure)
+        assertNull("Rejected refresh must clear the observable authenticated session", authRepository.session.value)
+        assertNull(tokenManager.currentAccessToken())
+        assertNull(store.read())
+        assertNull(contextStore.read("user-a"))
+        assertEquals("/api/v1/auth/mobile/login", server.takeRequest().path)
+        assertEquals("/api/v1/auth/me", server.takeRequest().path)
+        assertEquals("/api/v1/student-portal/dashboard", server.takeRequest().path)
+        assertEquals("/api/v1/auth/refresh", server.takeRequest().path)
+    }
+
+    @Test
+    fun transientRefreshFailureFromAcademicRequestPreservesRepositorySessionAndContext() = runBlocking {
+        val contextStore = InMemoryMobileContextStore()
+        server.enqueue(loginResponse("access-a", "refresh-a"))
+        server.enqueue(profileResponse("user-a", "student@example.test", "school-a"))
+        val authRepository = repository(contextStore)
+        val signedInUser = authRepository.login("student@example.test", "synthetic-password")
+        val mobileContext = MobileContext("school-a", MobileRole.STUDENT)
+        contextStore.write("user-a", mobileContext)
+
+        server.enqueue(MockResponse().setResponseCode(401))
+        server.enqueue(MockResponse().setResponseCode(503).setBody("temporarily unavailable"))
+        val api = retrofit(server.url("/api/v1/").toString(), sessionClient()).create(StudentDashboardApi::class.java)
+        val dashboardRepository = StudentDashboardRemoteRepository(api)
+
+        val result = dashboardRepository.load(StudentDashboardContext("school-a"))
+
+        assertTrue(result.isFailure)
+        assertEquals("Transient refresh errors must preserve the current session", signedInUser, authRepository.session.value)
+        assertEquals("access-a", tokenManager.currentAccessToken())
+        assertEquals("refresh-a", store.read())
+        assertEquals(mobileContext, contextStore.read("user-a"))
+        assertEquals("/api/v1/auth/mobile/login", server.takeRequest().path)
+        assertEquals("/api/v1/auth/me", server.takeRequest().path)
+        assertEquals("/api/v1/student-portal/dashboard", server.takeRequest().path)
+        assertEquals("/api/v1/auth/refresh", server.takeRequest().path)
+    }
+
+    @Test
+    fun forbiddenAcademicResponseDoesNotAttemptRefreshOrInvalidateSession() = runBlocking {
+        val contextStore = InMemoryMobileContextStore()
+        server.enqueue(loginResponse("access-a", "refresh-a"))
+        server.enqueue(profileResponse("user-a", "student@example.test", "school-a"))
+        val authRepository = repository(contextStore)
+        val signedInUser = authRepository.login("student@example.test", "synthetic-password")
+        val mobileContext = MobileContext("school-a", MobileRole.STUDENT)
+        contextStore.write("user-a", mobileContext)
+
+        server.enqueue(MockResponse().setResponseCode(403))
+        val api = retrofit(server.url("/api/v1/").toString(), sessionClient()).create(StudentDashboardApi::class.java)
+        val dashboardRepository = StudentDashboardRemoteRepository(api)
+
+        val result = dashboardRepository.load(StudentDashboardContext("school-a"))
+
+        assertTrue(result.isFailure)
+        assertEquals(signedInUser, authRepository.session.value)
+        assertEquals("access-a", tokenManager.currentAccessToken())
+        assertEquals("refresh-a", store.read())
+        assertEquals(mobileContext, contextStore.read("user-a"))
+        assertEquals(3, server.requestCount)
+        assertEquals("/api/v1/auth/mobile/login", server.takeRequest().path)
+        assertEquals("/api/v1/auth/me", server.takeRequest().path)
+        assertEquals("/api/v1/student-portal/dashboard", server.takeRequest().path)
     }
 
     @Test
@@ -818,14 +906,16 @@ class SessionNetworkingTest {
     }
 
     private fun sessionApi(baseClient: OkHttpClient = OkHttpClient()): SessionApi {
-        val client = baseClient.newBuilder().retryOnConnectionFailure(false).addInterceptor { chain ->
+        return retrofit(server.url("/api/v1/").toString(), sessionClient(baseClient)).create(SessionApi::class.java)
+    }
+
+    private fun sessionClient(baseClient: OkHttpClient = OkHttpClient()): OkHttpClient =
+        baseClient.newBuilder().retryOnConnectionFailure(false).addInterceptor { chain ->
             val access = tokenManager.currentAccessToken()
             val request = if (access == null) chain.request() else chain.request().newBuilder()
                 .header("Authorization", "Bearer $access").build()
             chain.proceed(request)
         }.authenticator(com.wokant.luminostudy.network.SessionAuthenticator(tokenManager)).build()
-        return retrofit(server.url("/api/v1/").toString(), client).create(SessionApi::class.java)
-    }
 
     private fun refreshResponse(access: String, refresh: String): MockResponse = MockResponse()
         .setResponseCode(200)

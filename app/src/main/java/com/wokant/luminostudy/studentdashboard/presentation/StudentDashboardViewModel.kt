@@ -27,6 +27,7 @@ import kotlinx.coroutines.currentCoroutineContext
 sealed interface StudentDashboardUiState {
     data object Idle : StudentDashboardUiState
     data object Loading : StudentDashboardUiState
+    data class Refreshing(val dashboard: StudentDashboard) : StudentDashboardUiState
     data object Empty : StudentDashboardUiState
     data class Success(val dashboard: StudentDashboard) : StudentDashboardUiState
     data object Unauthorized : StudentDashboardUiState
@@ -351,6 +352,55 @@ class StudentDashboardViewModel @Inject constructor(
             } catch (_: Exception) {
                 coroutineContext.ensureActive()
                 mutableState.value = StudentDashboardUiState.RequestFailed
+            }
+        }
+    }
+
+    /** Refreshes the current student dashboard without discarding the last visible content. */
+    fun refresh(context: MobileContext) {
+        prepareContext(context)
+        if (context.role != MobileRole.STUDENT) {
+            mutableState.value = StudentDashboardUiState.Idle
+            return
+        }
+        if (loadJob?.isActive == true) return
+
+        val currentDashboard = when (val current = mutableState.value) {
+            is StudentDashboardUiState.Success -> current.dashboard
+            is StudentDashboardUiState.Refreshing -> current.dashboard
+            else -> null
+        }
+        if (currentDashboard == null) {
+            load(context)
+            return
+        }
+
+        loadJob = viewModelScope.launch {
+            mutableState.value = StudentDashboardUiState.Refreshing(currentDashboard)
+            try {
+                val coroutineContext = currentCoroutineContext()
+                loadStudentDashboard(StudentDashboardContext(context.schoolId)).fold(
+                    onSuccess = { dashboard ->
+                        coroutineContext.ensureActive()
+                        mutableState.value = if (dashboard.enrollments.isEmpty()) StudentDashboardUiState.Empty
+                        else StudentDashboardUiState.Success(dashboard)
+                    },
+                    onFailure = { failure ->
+                        coroutineContext.ensureActive()
+                        when ((failure as? StudentDashboardException)?.failure) {
+                            com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Unauthorized,
+                            com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Forbidden -> {
+                                mutableState.value = failure.toUiState()
+                            }
+                            else -> mutableState.value = StudentDashboardUiState.Success(currentDashboard)
+                        }
+                    }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                mutableState.value = StudentDashboardUiState.Success(currentDashboard)
             }
         }
     }

@@ -6,6 +6,7 @@ import com.wokant.luminostudy.network.ApiFailure
 import com.wokant.luminostudy.network.SessionRefreshUnavailableException
 import kotlinx.serialization.SerializationException
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -16,6 +17,7 @@ class SessionTokenManager @Inject constructor(
     private val authApi: AuthApi
 ) {
     private val lock = Any()
+    private val sessionInvalidationListeners = CopyOnWriteArrayList<(Long) -> Unit>()
     private var accessToken: String? = null
     private var sessionGeneration: Long = 0
 
@@ -37,20 +39,66 @@ class SessionTokenManager @Inject constructor(
     }
 
     /** Called only by OkHttp's Authenticator on its worker thread, never on the UI thread. */
-    fun refreshBlocking(failedAuthorization: String?, expectedGeneration: Long? = null): String? = synchronized(lock) {
-        if (expectedGeneration != null && sessionGeneration != expectedGeneration) return@synchronized null
-        val currentAccess = accessToken ?: return@synchronized null
-        val failedToken = failedAuthorization?.removePrefix("Bearer ")
-        if (failedToken != currentAccess) return@synchronized currentAccess
+    fun refreshBlocking(failedAuthorization: String?, expectedGeneration: Long? = null): String? {
+        var invalidatedGeneration: Long? = null
+        val refreshedAccess = synchronized(lock) {
+            if (expectedGeneration != null && sessionGeneration != expectedGeneration) return@synchronized null
+            val currentAccess = accessToken ?: return@synchronized null
+            val failedToken = failedAuthorization?.removePrefix("Bearer ")
+            if (failedToken != currentAccess) return@synchronized currentAccess
 
-        val oldRefresh = refreshTokenStore.read() ?: return@synchronized null
-        rotateLocked(oldRefresh, TransientFailureMode.AUTHENTICATOR)
+            val generationBeforeRefresh = sessionGeneration
+            val oldRefresh = refreshTokenStore.read()
+            if (oldRefresh == null) {
+                clearLocked()
+                invalidatedGeneration = sessionGeneration
+                return@synchronized null
+            }
+            rotateLocked(oldRefresh, TransientFailureMode.AUTHENTICATOR).also {
+                if (it == null && sessionGeneration != generationBeforeRefresh &&
+                    accessToken == null && refreshTokenStore.read() == null
+                ) {
+                    invalidatedGeneration = sessionGeneration
+                }
+            }
+        }
+        invalidatedGeneration?.let(::notifySessionInvalidated)
+        return refreshedAccess
     }
 
-    fun restoreBlocking(expectedGeneration: Long? = null): String? = synchronized(lock) {
-        if (expectedGeneration != null && sessionGeneration != expectedGeneration) return@synchronized null
-        val oldRefresh = refreshTokenStore.read() ?: return@synchronized null
-        rotateLocked(oldRefresh, TransientFailureMode.RESTORE)
+    fun restoreBlocking(expectedGeneration: Long? = null): String? {
+        var invalidatedGeneration: Long? = null
+        val restoredAccess = synchronized(lock) {
+            if (expectedGeneration != null && sessionGeneration != expectedGeneration) return@synchronized null
+            val generationBeforeRefresh = sessionGeneration
+            val oldRefresh = refreshTokenStore.read()
+            if (oldRefresh == null) {
+                if (accessToken != null) {
+                    clearLocked()
+                    invalidatedGeneration = sessionGeneration
+                }
+                return@synchronized null
+            }
+            rotateLocked(oldRefresh, TransientFailureMode.RESTORE).also {
+                if (it == null && sessionGeneration != generationBeforeRefresh &&
+                    accessToken == null && refreshTokenStore.read() == null
+                ) {
+                    invalidatedGeneration = sessionGeneration
+                }
+            }
+        }
+        invalidatedGeneration?.let(::notifySessionInvalidated)
+        return restoredAccess
+    }
+
+    fun addSessionInvalidationListener(listener: (Long) -> Unit) {
+        sessionInvalidationListeners += listener
+    }
+
+    private fun notifySessionInvalidated(generation: Long) {
+        sessionInvalidationListeners.forEach { listener ->
+            runCatching { listener(generation) }
+        }
     }
 
     private fun rotateLocked(oldRefresh: String, failureMode: TransientFailureMode): String? {

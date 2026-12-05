@@ -11,8 +11,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +39,7 @@ fun StudentDashboardScreen(
     state: StudentDashboardUiState,
     institutionName: String,
     onRetry: () -> Unit,
+    onRefresh: () -> Unit = onRetry,
     modifier: Modifier = Modifier
 ) {
     when (state) {
@@ -47,7 +50,20 @@ fun StudentDashboardScreen(
             modifier = modifier,
             tag = "student-dashboard-empty"
         )
-        is StudentDashboardUiState.Success -> DashboardContent(state.dashboard, institutionName, modifier)
+        is StudentDashboardUiState.Success -> DashboardContent(
+            dashboard = state.dashboard,
+            institutionName = institutionName,
+            isRefreshing = false,
+            onRefresh = onRefresh,
+            modifier = modifier
+        )
+        is StudentDashboardUiState.Refreshing -> DashboardContent(
+            dashboard = state.dashboard,
+            institutionName = institutionName,
+            isRefreshing = true,
+            onRefresh = onRefresh,
+            modifier = modifier
+        )
         else -> DashboardFailure(state, onRetry, modifier)
     }
 }
@@ -98,14 +114,28 @@ private fun DashboardMessage(title: String, message: String, modifier: Modifier,
 }
 
 @Composable
-private fun DashboardContent(dashboard: StudentDashboard, institutionName: String, modifier: Modifier) {
+@OptIn(ExperimentalMaterial3Api::class)
+private fun DashboardContent(
+    dashboard: StudentDashboard,
+    institutionName: String,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier
+) {
     val deviceLocale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
     val formattingLocale = StudentDashboardFormatting.localeFor(deviceLocale)
-    LazyColumn(
-        modifier = modifier.fillMaxSize().testTag("student-dashboard-content"),
-        contentPadding = PaddingValues(bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = modifier.fillMaxSize().then(
+            if (isRefreshing) Modifier.testTag("student-dashboard-refreshing") else Modifier
+        )
     ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().testTag("student-dashboard-content"),
+            contentPadding = PaddingValues(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         item(key = "student") {
             DashboardSection(stringResource(R.string.dashboard_section_student), "student-dashboard-section-student") {
                 Text(dashboard.studentName, style = MaterialTheme.typography.titleMedium)
@@ -149,6 +179,7 @@ private fun DashboardContent(dashboard: StudentDashboard, institutionName: Strin
             DashboardSection(stringResource(R.string.dashboard_section_summary), "student-dashboard-section-summary") {
                 DashboardItems(dashboard.gradeSummaries, R.string.dashboard_no_summary) { summary -> SummaryRow(summary) }
             }
+        }
         }
     }
 }

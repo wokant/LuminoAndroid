@@ -23,6 +23,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.wokant.luminostudy.studentdashboard.domain.DashboardEnrollment
@@ -47,6 +49,7 @@ import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.auth.presentation.LoginViewModel
 import com.wokant.luminostudy.auth.presentation.RolePortalScreen
 import com.wokant.luminostudy.ui.theme.LuminoStudyTheme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -257,5 +260,119 @@ class StudentDashboardScreenTest {
         compose.onNodeWithTag("student-dashboard-error").assertExists()
         compose.onNodeWithTag("student-dashboard-retry").performClick()
         assertEquals(1, retries)
+    }
+
+    @Test
+    fun refreshingStateKeepsDashboardContentMounted() {
+        val dashboard = syntheticDashboard()
+        compose.setContent {
+            LuminoStudyTheme {
+                StudentDashboardScreen(
+                    state = StudentDashboardUiState.Refreshing(dashboard),
+                    institutionName = "Synthetic Institution",
+                    onRetry = {},
+                    onRefresh = {},
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        compose.onNodeWithTag("student-dashboard-refreshing").assertExists()
+        compose.onNodeWithTag("student-dashboard-content").assertExists()
+        compose.onNodeWithText("Synthetic Student").assertExists()
+        compose.onNodeWithText("Synthetic Institution").assertExists()
+    }
+
+    @Test
+    fun physicalPullGestureInvokesRefreshHandler() {
+        val dashboard = syntheticDashboard()
+        var refreshCalls = 0
+        compose.setContent {
+            LuminoStudyTheme {
+                StudentDashboardScreen(
+                    state = StudentDashboardUiState.Success(dashboard),
+                    institutionName = "Synthetic Institution",
+                    onRetry = {},
+                    onRefresh = { refreshCalls++ },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        compose.onNodeWithTag("student-dashboard-content").performTouchInput {
+            swipeDown(startY = 2f, endY = height - 2f, durationMillis = 800)
+        }
+
+        compose.waitUntil(timeoutMillis = 5_000) { refreshCalls == 1 }
+        assertEquals(1, refreshCalls)
+    }
+
+    @Test
+    fun rolePortalPhysicalPullRefreshReloadsThroughDashboardViewModel() {
+        val dashboard = syntheticDashboard()
+        val repository = CountingDashboardRepository(dashboard)
+        val refreshedDashboard = dashboard.copy(studentName = "Updated Synthetic Student")
+        val refreshResult = CompletableDeferred<Result<StudentDashboard>>()
+        repository.nextResult = refreshResult
+        val dashboardViewModel = StudentDashboardViewModel(LoadStudentDashboard(repository))
+        val user = SessionUser(
+            id = "synthetic-user",
+            email = "demo@example.test",
+            firstName = "Synthetic",
+            lastName = "Student",
+            memberships = listOf(SchoolMembership("synthetic-school", "Synthetic Institution", setOf(MobileRole.STUDENT)))
+        )
+        val institution = user.memberships.single()
+        val context = com.wokant.luminostudy.auth.domain.model.MobileContext(institution.schoolId, MobileRole.STUDENT)
+
+        compose.setContent {
+            LuminoStudyTheme {
+                RolePortalScreen(
+                    user = user,
+                    context = context,
+                    institution = institution,
+                    loginViewModel = LoginViewModel(SyntheticAuthRepository()),
+                    onChangeInstitution = {},
+                    onChangeRole = {},
+                    studentDashboardViewModel = dashboardViewModel
+                )
+            }
+        }
+        compose.runOnIdle { dashboardViewModel.load(context) }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            repository.loadCount == 1 && dashboardViewModel.state.value is StudentDashboardUiState.Success
+        }
+
+        compose.onNodeWithTag("student-dashboard-content").performTouchInput {
+            swipeDown(startY = 2f, endY = height - 2f, durationMillis = 800)
+        }
+
+        compose.waitUntil(timeoutMillis = 5_000) {
+            repository.loadCount == 2 && dashboardViewModel.state.value is StudentDashboardUiState.Refreshing
+        }
+        compose.onNodeWithTag("student-dashboard-refreshing").assertExists()
+        compose.onNodeWithTag("student-dashboard-content").assertExists()
+        compose.onAllNodesWithText("Synthetic Student", substring = false).assertCountEquals(2)
+        refreshResult.complete(Result.success(refreshedDashboard))
+        compose.waitUntil(timeoutMillis = 5_000) {
+            (dashboardViewModel.state.value as? StudentDashboardUiState.Success)?.dashboard?.studentName == "Updated Synthetic Student"
+        }
+        compose.onNodeWithTag("student-dashboard-refreshing").assertDoesNotExist()
+        compose.onNodeWithText("Updated Synthetic Student").assertExists()
+        assertEquals(2, repository.loadCount)
+    }
+
+    private class CountingDashboardRepository(
+        private val dashboard: StudentDashboard
+    ) : StudentDashboardRepository {
+        var nextResult: CompletableDeferred<Result<StudentDashboard>>? = null
+        var loadCount = 0
+            private set
+
+        override suspend fun load(context: StudentDashboardContext): Result<StudentDashboard> {
+            loadCount += 1
+            if (loadCount == 2) return requireNotNull(nextResult).await()
+            return Result.success(dashboard)
+        }
     }
 }
