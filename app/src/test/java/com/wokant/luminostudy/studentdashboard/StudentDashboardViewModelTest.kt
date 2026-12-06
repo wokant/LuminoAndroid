@@ -162,7 +162,7 @@ class StudentDashboardViewModelTest {
         assertTrue(repository.gradesStarted.isCompleted)
         assertTrue(repository.attendanceStarted.isCompleted)
         assertEquals(StudentGradesUiState.Loading, viewModel.gradesState.value)
-        assertEquals(StudentAttendanceUiState.Loading, viewModel.attendanceState.value)
+        assertEquals(StudentAttendanceUiState.Loading(), viewModel.attendanceState.value)
 
         viewModel.load(MobileContext("school-b", MobileRole.STUDENT))
         runCurrent()

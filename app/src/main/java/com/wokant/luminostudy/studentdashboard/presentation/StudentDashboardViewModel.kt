@@ -86,7 +86,7 @@ sealed interface StudentGradesUiState {
 
 sealed interface StudentAttendanceUiState {
     data object Idle : StudentAttendanceUiState
-    data object Loading : StudentAttendanceUiState
+    data class Loading(val previousAttendance: StudentAttendance? = null) : StudentAttendanceUiState
     data class Empty(val attendance: StudentAttendance) : StudentAttendanceUiState
     data class Success(val attendance: StudentAttendance) : StudentAttendanceUiState
     data object Unauthorized : StudentAttendanceUiState
@@ -206,7 +206,13 @@ class StudentDashboardViewModel @Inject constructor(
             return
         }
         attendanceJob = viewModelScope.launch {
-            mutableAttendanceState.value = StudentAttendanceUiState.Loading
+            val previousAttendance = when (val current = mutableAttendanceState.value) {
+                is StudentAttendanceUiState.Success -> current.attendance
+                is StudentAttendanceUiState.Empty -> current.attendance
+                is StudentAttendanceUiState.Loading -> current.previousAttendance
+                else -> null
+            }
+            mutableAttendanceState.value = StudentAttendanceUiState.Loading(previousAttendance)
             try {
                 val coroutineContext = currentCoroutineContext()
                 loadStudentDashboard.loadAttendance(StudentDashboardContext(context.schoolId), filters).fold(

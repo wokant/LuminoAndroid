@@ -4,11 +4,15 @@ import { createServer, request } from 'node:http';
 import { chmod, lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sanitizeAttendanceJUnitFailure, validateAttendanceStage } from './test-support/attendance-instrumentation-diagnostic.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const backendRepo = '/Users/leomendez/Documents/Wokant/LuminoWeb';
 const backendRoot = join(backendRepo, 'backend');
-const evidenceRoot = '/Users/leomendez/Documents/Wokant/MD/LuminoStudy/QA-Evidence/Sprint01/Android/LS-SP01-08';
+const attendanceMode = process.argv.includes('--attendance');
+const taskId = attendanceMode ? 'LS-SP01-09' : 'LS-SP01-08';
+const taskSlug = attendanceMode ? 'attendance' : 'grades';
+const evidenceRoot = `/Users/leomendez/Documents/Wokant/MD/LuminoStudy/QA-Evidence/Sprint01/Android/${taskId}`;
 const gradle = '/Users/leomendez/.gradle/wrapper/dists/gradle-9.6.0-bin/42k10rwplmzkhuboz9kdazi7s/gradle-9.6.0/bin/gradle';
 const node = '/Users/leomendez/.nvm/versions/node/v22.23.5/bin/node';
 const emulator = 'emulator-5554';
@@ -26,24 +30,33 @@ if (rawRefreshDirectBackend && !rawRefreshProbe) throw new Error('direct-backend
 if (integrationMode && (process.argv.includes('--retry-503') || process.argv.includes('--backend-only')
   || process.argv.includes('--diagnose-auth') || process.argv.includes('--diagnose-auth-twice')
   || process.argv.includes('--probe-login-before-ui') || seedSession)) throw new Error('integration-mode-selector-conflict');
-if (retry && !seedSession) throw new Error('retry-requires-run-owned-session-seed');
+if (attendanceMode && (integrationMode || seedSession || process.argv.includes('--backend-only')
+  || process.argv.includes('--diagnose-auth') || process.argv.includes('--diagnose-auth-twice')
+  || process.argv.includes('--probe-login-before-ui') || probeRefreshProxy || rawRefreshProbe || directBackendClient)) {
+  throw new Error('attendance-selector-conflict');
+}
+if (attendanceMode && !retry) throw new Error('attendance-scenario-requires-controlled-503-retry');
+if (retry && !seedSession && !attendanceMode) throw new Error('retry-requires-run-owned-session-seed');
 if (probeRefreshProxy && (integrationMode || retry || seedSession || process.argv.includes('--backend-only'))) {
   throw new Error('refresh-probe-selector-conflict');
 }
 if (rawRefreshProbe && (integrationMode || retry || seedSession || probeRefreshProxy || process.argv.includes('--backend-only'))) {
   throw new Error('raw-refresh-probe-selector-conflict');
 }
-const testClass = integrationMode || rawRefreshProbe
+const testClass = attendanceMode ? 'com.wokant.luminostudy.studentdashboard.StudentAttendanceLiveUiTest'
+  : integrationMode || rawRefreshProbe
   ? 'com.wokant.luminostudy.studentdashboard.StudentGradesLiveIntegrationTest'
   : 'com.wokant.luminostudy.studentdashboard.StudentGradesLiveUiTest';
-const testMethod = rawRefreshProbe ? 'rawAuthApiRefreshFromEmulatorReceivesBackendResponse'
+const testMethod = attendanceMode ? 'realAttendanceFilterRetriesAfterServiceUnavailableAndKeepsSelectedPeriod'
+  : rawRefreshProbe ? 'rawAuthApiRefreshFromEmulatorReceivesBackendResponse'
   : integrationMode ? 'realStudentGradesUsesProductionHiltNetworkingAndRepository'
   : retry ? 'realStudentGradesRetriesAfterLiveServiceUnavailable' : 'realStudentGradesShowsLiveFeedbackAndFiltersPeriod';
-const testFile = join(root, `app/src/androidTest/java/com/wokant/luminostudy/studentdashboard/${integrationMode || rawRefreshProbe ? 'StudentGradesLiveIntegrationTest.kt' : 'StudentGradesLiveUiTest.kt'}`);
-const fixtureFile = join(root, 'scripts/test-support/ls-sp01-08-grades-fixture.mjs');
+const testFile = join(root, `app/src/androidTest/java/com/wokant/luminostudy/studentdashboard/${attendanceMode ? 'StudentAttendanceLiveUiTest.kt' : integrationMode || rawRefreshProbe ? 'StudentGradesLiveIntegrationTest.kt' : 'StudentGradesLiveUiTest.kt'}`);
+const fixtureFile = join(root, `scripts/test-support/ls-sp01-${attendanceMode ? '09-attendance' : '08-grades'}-fixture.mjs`);
 const backendEntry = join(root, 'scripts/test-support/ls-sp01-08-backend-entrypoint.ts');
-const contextName = 'lumino-grades-live-context.json';
-const runId = (process.env.LUMINO_LS08_ANDROID_RUN_ID ?? randomUUID().replaceAll('-', '')).toLowerCase();
+const attendanceDiagnosticsHelper = join(root, 'scripts/test-support/attendance-instrumentation-diagnostic.mjs');
+const contextName = attendanceMode ? 'lumino-ls09-attendance-context.json' : 'lumino-grades-live-context.json';
+const runId = (process.env[attendanceMode ? 'LUMINO_LS09_ANDROID_RUN_ID' : 'LUMINO_LS08_ANDROID_RUN_ID'] ?? randomUUID().replaceAll('-', '')).toLowerCase();
 if (!/^[a-f0-9]{32}$/.test(runId)) throw new Error('invalid-run-id');
 const prefix = runId.slice(0, 16);
 const backendOnly = process.argv.includes('--backend-only');
@@ -52,19 +65,22 @@ const diagnoseAuthTwice = process.argv.includes('--diagnose-auth-twice');
 const probeLoginBeforeUi = process.argv.includes('--probe-login-before-ui');
 const preflightOnly = process.argv.includes('--preflight-only');
 const expectedPostgresImage = 'sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d';
-const scenario = integrationMode ? 'grades-production-integration' : retry ? 'grades-503-retry'
+const attendanceUpstreamTimeoutMs = 15_000;
+const scenario = attendanceMode ? 'attendance-period-filter-503-retry'
+  : integrationMode ? 'grades-production-integration' : retry ? 'grades-503-retry'
   : directBackendClient ? 'grades-period-filter-direct-backend-client'
     : rawRefreshDirectBackend ? 'grades-android-raw-refresh-direct-backend-diagnostic'
     : rawRefreshProbe ? 'grades-android-raw-refresh-diagnostic'
     : probeRefreshProxy ? 'grades-proxy-refresh-diagnostic'
     : seedSession ? 'grades-period-filter-session-restore' : 'grades-period-filter';
-const database = `lumino_ls08_android_${prefix}`;
-const databaseUser = `lumino_ls08_${prefix}`;
-const containerName = `lumino-ls08-android-${prefix}`;
-const labels = { 'com.lumino.project': 'LuminoStudy', 'com.lumino.task': 'LS-SP01-08', 'com.lumino.run': runId };
+const database = attendanceMode ? `lumino_ls09_android_${prefix}` : `lumino_ls08_android_${prefix}`;
+const databaseUser = attendanceMode ? `lumino_ls09_${prefix}` : `lumino_ls08_${prefix}`;
+const containerName = attendanceMode ? `lumino-ls09-android-${prefix}` : `lumino-ls08-android-${prefix}`;
+const labels = { 'com.lumino.project': 'LuminoStudy', 'com.lumino.task': taskId, 'com.lumino.run': runId };
 const dir = join(evidenceRoot, runId);
 const fixtureHelperHash = await shaFile(fixtureFile);
 const backendEntryHash = await shaFile(backendEntry);
+const attendanceDiagnosticsHelperHash = await shaFile(attendanceDiagnosticsHelper);
 const runnerHash = await shaFile(fileURLToPath(import.meta.url));
 const testHash = await shaFile(testFile);
 const backendSha = run('git', ['-C', backendRepo, 'rev-parse', 'HEAD']).stdout.trim();
@@ -115,6 +131,69 @@ function run(command, args, options = {}) {
   return result;
 }
 
+function runAsync(command, args, options = {}) {
+  return new Promise((resolveProcess, rejectProcess) => {
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env ?? process.env,
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const stdout = [];
+    const stderr = [];
+    const maxBuffer = options.maxBuffer ?? 8 * 1024 * 1024;
+    let capturedBytes = 0;
+    let outputTruncated = false;
+    let timedOut = false;
+    let settled = false;
+    let killTimer;
+    const append = (target) => (chunk) => {
+      if (capturedBytes + chunk.length > maxBuffer) {
+        outputTruncated = true;
+        const remaining = Math.max(0, maxBuffer - capturedBytes);
+        if (remaining > 0) target.push(chunk.subarray(0, remaining));
+        capturedBytes = maxBuffer;
+        child.kill('SIGTERM');
+        return;
+      }
+      target.push(chunk);
+      capturedBytes += chunk.length;
+    };
+    child.stdout.on('data', append(stdout));
+    child.stderr.on('data', append(stderr));
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGTERM');
+      killTimer = setTimeout(() => child.kill('SIGKILL'), 5_000);
+    }, options.timeout ?? 240_000);
+    const cleanupTimers = () => {
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+    };
+    child.once('error', (error) => {
+      if (settled) return;
+      settled = true;
+      cleanupTimers();
+      rejectProcess(Object.assign(new Error(`${options.diagnostic ?? 'command'}-spawn-${error.code ?? 'UNKNOWN'}`), {
+        code: error.code, commandLabel: options.diagnostic ?? 'command', exitCode: null,
+      }));
+    });
+    child.once('close', (status, signal) => {
+      if (settled) return;
+      settled = true;
+      cleanupTimers();
+      resolveProcess({
+        status: timedOut || outputTruncated ? null : status,
+        signal,
+        timedOut,
+        outputTruncated,
+        stdout: Buffer.concat(stdout).toString('utf8'),
+        stderr: Buffer.concat(stderr).toString('utf8'),
+      });
+    });
+  });
+}
+
 async function shaFile(path) {
   return sha(await readFile(path));
 }
@@ -137,16 +216,22 @@ function validateEvidenceDirectory() {
 }
 
 function verifyCandidate() {
+  if (attendanceMode) {
+    if (androidBranch !== 'codex/sprint01-android-attendance'
+      || androidSha !== 'ca08ada33cdb1329eb53a2d4d1f11d51335d9738') {
+      throw new Error('android-attendance-candidate-sha-or-branch-mismatch');
+    }
+  }
   const originalCandidate = androidBranch === 'codex/sprint01-android-grades'
     && androidSha === '4da51d6d0e44f78cfb07b5b619e2371d774dbdd0';
   const periodDisplayCandidate = androidBranch === 'codex/sprint01-android-grades-period-display'
     && run('git', ['-C', root, 'merge-base', 'HEAD', 'origin/develop']).stdout.trim()
       === 'aff58786ca89c2caec07060bb4d58db43ab84b72';
-  if (!originalCandidate && !periodDisplayCandidate) {
+  if (!attendanceMode && !originalCandidate && !periodDisplayCandidate) {
     throw new Error('android-candidate-sha-or-branch-mismatch');
   }
   if (backendSha !== '8d44bbbe33e0fd93e060fc2172fe4719a79a904d') throw new Error('backend-sha-mismatch');
-  const dirty = run('git', ['-C', root, 'status', '--porcelain=v1']).stdout.trim().split(/\r?\n/).filter(Boolean);
+  const dirty = run('git', ['-C', root, 'status', '--porcelain=v1']).stdout.split(/\r?\n/).filter(Boolean);
   const allowed = new Set([
     '?? app/src/androidTest/java/com/wokant/luminostudy/studentdashboard/StudentGradesLiveUiTest.kt',
     '?? app/src/androidTest/java/com/wokant/luminostudy/studentdashboard/StudentGradesLiveIntegrationTest.kt',
@@ -160,6 +245,16 @@ function verifyCandidate() {
     ' M app/src/androidTest/java/com/wokant/luminostudy/studentdashboard/StudentGradesLiveUiTest.kt',
     ' M app/src/androidTest/java/com/wokant/luminostudy/studentdashboard/StudentAcademicScreensAcceptanceTest.kt',
     ' M scripts/run-ls-sp01-08-android-grades.mjs',
+    ' M scripts/test-support/ls-sp01-08-backend-entrypoint.ts',
+    '?? app/src/androidTest/java/com/wokant/luminostudy/studentdashboard/StudentAttendanceLiveUiTest.kt',
+    '?? scripts/test-support/ls-sp01-09-attendance-fixture.mjs',
+    '?? scripts/test-support/attendance-instrumentation-diagnostic.mjs',
+    ' M app/src/androidTest/java/com/wokant/luminostudy/studentdashboard/StudentAcademicScreensAcceptanceTest.kt',
+    ' M app/src/main/java/com/wokant/luminostudy/auth/presentation/MobileContextScreens.kt',
+    ' M app/src/main/java/com/wokant/luminostudy/studentdashboard/presentation/StudentAcademicScreens.kt',
+    ' M app/src/main/java/com/wokant/luminostudy/studentdashboard/presentation/StudentDashboardViewModel.kt',
+    ' M app/src/test/java/com/wokant/luminostudy/studentdashboard/StudentDashboardFormattingTest.kt',
+    ' M app/src/test/java/com/wokant/luminostudy/studentdashboard/StudentDashboardViewModelTest.kt',
   ]);
   if (dirty.some((line) => !allowed.has(line))) throw new Error('unexpected-worktree-diff');
 }
@@ -185,6 +280,7 @@ async function preflight() {
   run(gradle, ['--version'], { diagnostic: 'preflight-gradle-version' });
   run(node, ['--check', fileURLToPath(import.meta.url)], { diagnostic: 'preflight-runner-syntax' });
   run(node, ['--check', fixtureFile], { diagnostic: 'preflight-fixture-syntax' });
+  if (attendanceMode) run(node, ['--check', attendanceDiagnosticsHelper], { diagnostic: 'preflight-attendance-diagnostic-helper-syntax' });
   const testSource = await readFile(testFile, 'utf8');
   if (!testSource.includes(`fun ${testMethod}(`)) throw new Error('instrumentation-selector-not-found');
   const devices = run('adb', ['devices', '-l'], { diagnostic: 'preflight-adb-devices' }).stdout;
@@ -209,7 +305,8 @@ async function preflight() {
     runId, scenario, state: 'PREFLIGHT_READY', createdAt: now(),
     candidate: { branch: androidBranch, sha: androidSha }, backend: { sha: backendSha },
     target: { emulator, booted: true, gradle: '9.6.0' },
-    sourceHashes: { runner: runnerHash, fixtureHelper: fixtureHelperHash, backendEntrypoint: backendEntryHash, instrumentationTest: testHash },
+    sourceHashes: { runner: runnerHash, fixtureHelper: fixtureHelperHash, backendEntrypoint: backendEntryHash,
+      instrumentationTest: testHash, ...(attendanceMode ? { attendanceDiagnosticsHelper: attendanceDiagnosticsHelperHash } : {}) },
     postgresImageId: image.stdout.trim(), existingLuminoContainersFound: existing.stdout.trim().split(/\r?\n/).filter(Boolean).length,
     randomPortsAvailable: ports.length === 3, selector: `${testClass}#${testMethod}`,
     noTestsStarted: true,
@@ -235,7 +332,7 @@ async function startPostgres(port) {
   const inspect = JSON.parse(run('docker', ['inspect', containerId]).stdout)[0];
   const configuredLabels = inspect.Config?.Labels ?? {};
   if (inspect.Id !== containerId || configuredLabels['com.lumino.run'] !== runId
-    || configuredLabels['com.lumino.task'] !== 'LS-SP01-08'
+    || configuredLabels['com.lumino.task'] !== taskId
     || inspect.HostConfig?.Binds?.length || inspect.HostConfig?.Mounts?.length || inspect.HostConfig?.VolumesFrom?.length
     || inspect.HostConfig?.Tmpfs?.['/var/lib/postgresql/data'] !== 'rw,noexec,nosuid,size=512m') {
     throw new Error('postgres-prestart-ownership-or-mount-check-failed');
@@ -248,7 +345,7 @@ async function startPostgres(port) {
   const active = JSON.parse(run('docker', ['inspect', containerId]).stdout)[0];
   const activeLabels = active.Config?.Labels ?? {};
   if (active.Id !== containerId || activeLabels['com.lumino.run'] !== runId
-    || activeLabels['com.lumino.task'] !== 'LS-SP01-08'
+    || activeLabels['com.lumino.task'] !== taskId
     || active.HostConfig?.Binds?.length || active.HostConfig?.Mounts?.length || active.HostConfig?.VolumesFrom?.length) {
     throw new Error('postgres-poststart-ownership-or-mount-check-failed');
   }
@@ -278,9 +375,39 @@ async function createFixture() {
     cwd: root,
     env: { ...process.env, DATABASE_URL: databaseUrl, LUMINO_BACKEND_ROOT: backendRoot,
       LUMINO_EXPECTED_DATABASE: database, LUMINO_EXPECTED_DATABASE_USER: databaseUser },
-    diagnostic: 'grades-fixture-seed',
+    diagnostic: attendanceMode ? 'attendance-fixture-seed' : 'grades-fixture-seed',
   });
   fixture = JSON.parse(result.stdout);
+  if (attendanceMode) {
+    if (fixture.schoolName !== 'Synthetic Mobile School'
+      || fixture.academicPeriodLabel !== 'Synthetic Attendance Period 1'
+      || fixture.subjectLabel !== 'Synthetic Attendance Mathematics'
+      || fixture.dateLabel !== 'December 2, 2026' || fixture.statusLabel !== 'Absent'
+      || fixture.note !== 'Synthetic attendance note.'
+      || JSON.stringify(fixture.summary) !== JSON.stringify({ total: 1, present: 0, absent: 1, late: 0, justified: 0, attendancePercentage: 0 })) {
+      throw new Error('attendance-fixture-contract-mismatch');
+    }
+    const spec = {
+      schemaVersion: 1, task: 'LS-SP01-09', platform: 'shared-semantic-fixture', runId,
+      identity: { institution: 'Synthetic Mobile School', role: 'STUDENT' },
+      period: { label: 'Synthetic Attendance Period 1', idPersistence: 'sha256-only' },
+      records: [{
+        date: '2026-12-02', status: 'ABSENT', subject: 'Synthetic Attendance Mathematics',
+        classroom: 'Synthetic Mobile 9A', authorizedNote: 'Synthetic attendance note.',
+      }],
+      summary: { total: 1, present: 0, absent: 1, late: 0, justified: 0, attendancePercentage: 0 },
+      expectedFilteredRequest: { method: 'GET', route: 'GET /student-portal/attendance', status: [503, 200], periodIdPersistence: 'sha256-only' },
+      idsAreRunEphemeral: true, credentialsPersisted: false,
+    };
+    await writeJson('fixture-spec.json', spec);
+    await writeJson('fixture-summary.json', {
+      runId, institutionAlias: fixture.schoolName, role: 'STUDENT', period: fixture.academicPeriodLabel,
+      periodIdSha256: sha(fixture.academicPeriodId), subject: fixture.subjectLabel,
+      date: '2026-12-02', status: 'ABSENT', note: fixture.note, summary: fixture.summary,
+      syntheticIdsPersisted: false, credentialsPersisted: false,
+    });
+    return;
+  }
   if (fixture.schoolLabel && fixture.schoolLabel !== 'Synthetic Mobile School') throw new Error('fixture-school-alias-mismatch');
   if (fixture.schoolName && fixture.schoolName !== 'Synthetic Mobile School') throw new Error('fixture-school-alias-mismatch');
   if (fixture.academicPeriodLabel !== 'Synthetic Period 1' || fixture.assessmentLabel !== 'Synthetic Mobile Quiz 1'
@@ -349,8 +476,9 @@ async function startProxy(port, upstreamPort) {
     const route = incoming.method === 'POST' && pathname === '/auth/mobile/login' ? 'POST /auth/mobile/login'
       : incoming.method === 'POST' && pathname === '/auth/refresh' ? 'POST /auth/refresh'
       : incoming.method === 'GET' && pathname === '/auth/me' ? 'GET /auth/me'
-        : incoming.method === 'GET' && pathname === '/student-portal/dashboard' ? 'GET /student-portal/dashboard'
-          : incoming.method === 'GET' && pathname === '/student-portal/grades' ? 'GET /student-portal/grades' : 'UNCLASSIFIED';
+      : incoming.method === 'GET' && pathname === '/student-portal/dashboard' ? 'GET /student-portal/dashboard'
+          : incoming.method === 'GET' && pathname === '/student-portal/grades' ? 'GET /student-portal/grades'
+            : incoming.method === 'GET' && pathname === '/student-portal/attendance' ? 'GET /student-portal/attendance' : 'UNCLASSIFIED';
     const periodId = url.searchParams.get('academicPeriodId');
     const requestEvent = {
       sequence: events.length + 1, correlationId: randomUUID(), method: incoming.method ?? 'UNKNOWN', route,
@@ -378,11 +506,17 @@ async function startProxy(port, upstreamPort) {
         requestEvent.elapsedMs = elapsed(started);
       }
     });
-    if (route === 'GET /student-portal/grades' && retry && !injected503) {
+    if (((route === 'GET /student-portal/grades' && retry)
+      || (attendanceMode && route === 'GET /student-portal/attendance' && retry && Boolean(periodId))) && !injected503) {
       injected503 = true;
-      outgoing.writeHead(503, { 'cache-control': 'no-store', 'content-length': 0 });
-      outgoing.end();
-      Object.assign(requestEvent, { stage: 'proxy-controlled-response', status: 503, source: 'run-owned-proxy-control', elapsedMs: elapsed(started) });
+      setTimeout(() => {
+        if (!outgoing.destroyed) {
+          outgoing.writeHead(503, { 'cache-control': 'no-store', 'content-length': 0 });
+          outgoing.end();
+          Object.assign(requestEvent, { stage: 'proxy-controlled-response', status: 503,
+            source: 'run-owned-proxy-control', elapsedMs: elapsed(started) });
+        }
+      }, attendanceMode ? 700 : 0);
       return;
     }
     const upstreamRequestHeaders = filterHopByHopHeaders(incoming.headers);
@@ -393,6 +527,10 @@ async function startProxy(port, upstreamPort) {
       requestEvent.stage = 'backend-response-started';
       requestEvent.upstreamResponseStarted = true;
       requestEvent.upstreamStatus = response.statusCode ?? 502;
+      if (attendanceMode) {
+        requestEvent.upstreamResponseStartElapsedMs = elapsed(started);
+        upstream.setTimeout(0);
+      }
       requestEvent.upstreamConnectionMode = ['keep-alive', 'close'].includes(String(response.headers.connection ?? '').toLowerCase())
         ? String(response.headers.connection).toLowerCase() : 'OTHER_OR_ABSENT';
       response.once('aborted', () => {
@@ -412,19 +550,46 @@ async function startProxy(port, upstreamPort) {
       response.on('end', () => {
         Object.assign(requestEvent, { stage: 'response-completed', status: response.statusCode ?? 502,
           source: 'synthetic-backend', elapsedMs: elapsed(started) });
+        if (attendanceMode) requestEvent.upstreamResponseEndElapsedMs = elapsed(started);
       });
     });
     upstream.once('abort', () => { requestEvent.upstreamRequestAborted = true; });
     upstream.once('close', () => {
+      if (attendanceMode) {
+        requestEvent.upstreamRequestClosed = true;
+        requestEvent.upstreamRequestCloseElapsedMs = elapsed(started);
+      }
       requestEvent.upstreamRequestClosedElapsedMs = elapsed(started);
       requestEvent.upstreamRequestFinishedBeforeClose = requestEvent.upstreamRequestFinished === true;
     });
     upstream.on('socket', (socket) => {
       requestEvent.upstreamSocketAssigned = true;
       requestEvent.upstreamSocketReused = !socket.connecting;
+      if (attendanceMode) requestEvent.upstreamSocketConnectStartElapsedMs = elapsed(started);
       if (!socket.connecting) requestEvent.upstreamConnected = true;
-      else socket.once('connect', () => { requestEvent.upstreamConnected = true; });
-      socket.once('close', () => { requestEvent.upstreamSocketClosed = true; requestEvent.upstreamSocketCloseElapsedMs = elapsed(started); });
+      else socket.once('connect', () => {
+        requestEvent.upstreamConnected = true;
+        if (attendanceMode) requestEvent.upstreamSocketConnectElapsedMs = elapsed(started);
+      });
+      if (attendanceMode) {
+        requestEvent.upstreamBytesReceived = 0;
+        socket.on('data', (chunk) => {
+          requestEvent.upstreamBytesReceived += chunk.length;
+          requestEvent.upstreamFirstByteElapsedMs ??= elapsed(started);
+        });
+        socket.once('timeout', () => {
+          requestEvent.upstreamSocketTimeout = true;
+          requestEvent.upstreamSocketTimeoutElapsedMs = elapsed(started);
+        });
+        socket.once('error', (failure) => {
+          requestEvent.upstreamSocketErrorClass = safeErrorClass(failure);
+          requestEvent.upstreamSocketErrorElapsedMs = elapsed(started);
+        });
+      }
+      socket.once('close', () => {
+        requestEvent.upstreamSocketClosed = true;
+        requestEvent.upstreamSocketCloseElapsedMs = elapsed(started);
+      });
     });
     upstream.on('finish', () => {
       requestEvent.upstreamRequestFinished = true;
@@ -432,19 +597,47 @@ async function startProxy(port, upstreamPort) {
       requestEvent.upstreamRequestFinishElapsedMs = elapsed(started);
     });
     upstream.on('error', (failure) => {
-      outgoing.writeHead(502, { 'content-length': 0 });
-      outgoing.end();
-      const errorClass = typeof failure?.name === 'string' && /^[A-Za-z][A-Za-z0-9_$]{0,79}$/.test(failure.name)
-        ? failure.name : 'Error';
-      Object.assign(requestEvent, { stage: 'upstream-error', status: 502, source: 'proxy-upstream-error',
-        upstreamRequestErrorClass: errorClass, elapsedMs: elapsed(started) });
+      if (attendanceMode) {
+        requestEvent.upstreamRequestErrorClass = safeErrorClass(failure);
+        requestEvent.upstreamRequestErrorElapsedMs = elapsed(started);
+      }
+      if ((!attendanceMode || !requestEvent.upstreamTimeout) && !outgoing.headersSent && !outgoing.destroyed) {
+        outgoing.writeHead(502, { 'content-length': 0 });
+        outgoing.end();
+      }
+      const errorClass = safeErrorClass(failure);
+      if (!attendanceMode || !requestEvent.upstreamTimeout) {
+        Object.assign(requestEvent, { stage: 'upstream-error', status: 502, source: 'proxy-upstream-error',
+          upstreamRequestErrorClass: errorClass, elapsedMs: elapsed(started) });
+      } else requestEvent.upstreamRequestErrorClass = errorClass;
     });
+    if (attendanceMode) {
+      requestEvent.upstreamResponseTimeoutMs = attendanceUpstreamTimeoutMs;
+      upstream.setTimeout(attendanceUpstreamTimeoutMs, () => {
+        requestEvent.upstreamTimeout = true;
+        requestEvent.upstreamRequestTimeout = true;
+        requestEvent.upstreamTimeoutElapsedMs = elapsed(started);
+        if (!requestEvent.upstreamResponseStarted) {
+          Object.assign(requestEvent, { stage: 'upstream-response-timeout', status: 504,
+            source: 'run-owned-proxy-timeout', elapsedMs: elapsed(started) });
+          if (!outgoing.headersSent && !outgoing.destroyed) {
+            outgoing.writeHead(504, { 'cache-control': 'no-store', 'content-length': 0 });
+            outgoing.end();
+          }
+          upstream.destroy();
+        }
+      });
+    }
     incoming.pipe(upstream);
   });
   await new Promise((resolveListen, reject) => { proxy.once('error', reject); proxy.listen(port, '127.0.0.1', resolveListen); });
 }
 
 function elapsed(start) { return Number(process.hrtime.bigint() - start) / 1_000_000; }
+function safeErrorClass(failure) {
+  return typeof failure?.name === 'string' && /^[A-Za-z][A-Za-z0-9_$]{0,79}$/.test(failure.name)
+    ? failure.name : 'Error';
+}
 function filterHopByHopHeaders(headers) {
   const connectionTokens = String(headers.connection ?? '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean);
   const hopByHop = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer',
@@ -470,7 +663,7 @@ async function probeBackendLogin(proxyPortForProbe, retainForAppSessionSeed = fa
     const response = await fetch(`http://127.0.0.1:${proxyPortForProbe}/api/v1/auth/mobile/login`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email: fixture.email, password: fixture.password }),
-      signal: AbortSignal.timeout(32_000),
+      signal: AbortSignal.timeout(attendanceMode ? 90_000 : 32_000),
     });
     let parsed = null;
     try { parsed = await response.json(); } catch { /* Persist no response body. */ }
@@ -558,9 +751,19 @@ async function probeBackendRefresh(proxyPortForProbe) {
 async function installAndRun(port) {
   stage = 'APK_BUILD';
   const apiBaseUrl = `http://10.0.2.2:${port}/api/v1/`;
-  const build = run(gradle, [':app:assembleDevDebug', ':app:assembleDevDebugAndroidTest', '--offline', '--no-daemon', '--console=plain', `-PluminoDevApiUrl=${apiBaseUrl}`], {
-    cwd: root, timeout: 300_000, allowFailure: true,
-  });
+  let build;
+  try {
+    build = await runAsync(gradle, [':app:assembleDevDebug', ':app:assembleDevDebugAndroidTest', '--offline', '--no-daemon', '--console=plain', `-PluminoDevApiUrl=${apiBaseUrl}`], {
+      cwd: root, timeout: 300_000, maxBuffer: 8 * 1024 * 1024, diagnostic: 'android-apk-and-test-apk-build',
+    });
+  } catch (failure) {
+    await writeJson('build-diagnostic.json', {
+      runId, stage: 'APK_BUILD', commandLabel: 'android-apk-and-test-apk-build',
+      errorClass: typeof failure?.code === 'string' && /^[A-Z0-9_]{1,40}$/.test(failure.code) ? failure.code : 'SPAWN_ERROR',
+      exitCode: null, rawOutputPersisted: false,
+    });
+    throw failure;
+  }
   if (build.status !== 0) {
     const summary = `${build.stdout ?? ''}\n${build.stderr ?? ''}`.split(/\r?\n/)
       .map((line) => line.trim())
@@ -571,6 +774,7 @@ async function installAndRun(port) {
       .slice(0, 20);
     await writeJson('build-diagnostic.json', {
       runId, stage: 'APK_BUILD', commandLabel: 'android-apk-and-test-apk-build', exitCode: build.status,
+      timedOut: build.timedOut, outputTruncated: build.outputTruncated,
       matchedDiagnosticLines: summary, rawOutputPersisted: false,
     });
     throw Object.assign(new Error('android-apk-and-test-apk-build-failed'), {
@@ -589,9 +793,11 @@ async function installAndRun(port) {
     const prior = run('adb', ['-s', emulator, 'shell', 'run-as', appPackage, 'test', '-e', `files/${contextName}`], { allowFailure: true });
     if (prior.status === 0) throw new Error('prior-grades-context-file-present');
   }
-  const uiStageFileName = `ls08-grades-stage-${runId}.json`;
+  const uiStageFileName = `ls${attendanceMode ? '09-attendance' : '08-grades'}-stage-${runId}.json`;
   const priorStage = run('adb', ['-s', emulator, 'shell', 'run-as', appPackage, 'test', '-e', `files/${uiStageFileName}`], { allowFailure: true });
   if (priorStage.status === 0) throw new Error('prior-grades-stage-file-present');
+  const priorStageTemporary = run('adb', ['-s', emulator, 'shell', 'run-as', appPackage, 'test', '-e', `files/${uiStageFileName}.tmp`], { allowFailure: true });
+  if (priorStageTemporary.status === 0) throw new Error('prior-grades-stage-temporary-file-present');
   run('adb', ['-s', emulator, 'install', '-r', appApk]);
   appInstalledByRun = true;
   run('adb', ['-s', emulator, 'install', '-r', '-t', testApk]);
@@ -600,9 +806,12 @@ async function installAndRun(port) {
   else if (directory.status !== 0) throw new Error('app-files-directory-preflight-failed');
 
   stage = 'FIXTURE_CONTEXT_INJECTION';
-  const context = JSON.stringify({ runId, email: fixture.email, password: fixture.password,
+  const context = JSON.stringify({ runId, ...(attendanceMode ? {} : { email: fixture.email, password: fixture.password }),
     schoolId: fixture.schoolId, schoolName: fixture.schoolName, uiStageFileName,
-    sessionSeed: seedSession || rawRefreshProbe ? { source: 'run-owned-backend-login', ...sessionSeedTokens } : undefined });
+    ...(attendanceMode ? { academicPeriodLabel: fixture.academicPeriodLabel,
+      subjectLabel: fixture.subjectLabel, dateLabel: fixture.dateLabel, statusLabel: fixture.statusLabel,
+      note: fixture.note, expectAttendanceRetry: retry } : {}),
+    sessionSeed: seedSession || rawRefreshProbe || attendanceMode ? { source: 'run-owned-backend-login', ...sessionSeedTokens } : undefined });
   contextFileWritten = true;
   run('adb', ['-s', emulator, 'shell', 'run-as', appPackage, 'tee', `files/${contextName}`], { input: context });
   run('adb', ['-s', emulator, 'shell', 'run-as', appPackage, 'chmod', '600', `files/${contextName}`]);
@@ -612,24 +821,32 @@ async function installAndRun(port) {
   stage = 'ANDROID_INSTRUMENTATION';
   const selector = `${testClass}#${testMethod}`;
   testStarted = true;
-  const result = run('adb', ['-s', emulator, 'shell', 'am', 'instrument', '-w', '-e', 'class', selector,
-    `${testPackage}/androidx.test.runner.AndroidJUnitRunner`], { allowFailure: true, timeout: 240_000 });
+  const result = await runAsync('adb', ['-s', emulator, 'shell', 'am', 'instrument', '-w', '-e', 'class', selector,
+    `${testPackage}/androidx.test.runner.AndroidJUnitRunner`], { timeout: 240_000, maxBuffer: 8 * 1024 * 1024,
+      diagnostic: 'android-instrumentation' });
   testExit = result.status;
-  const markers = parseInstrumentation(result.stdout, result.stderr, result.status);
-  await writeJson('instrumentation-result.json', { runId, selector, commandExitCode: result.status, ...markers });
+  const markers = parseInstrumentation(result.stdout, result.stderr, result.status, attendanceMode);
+  await writeJson('instrumentation-result.json', { runId, selector, commandExitCode: result.status,
+    commandSignal: result.signal, timedOut: result.timedOut, outputTruncated: result.outputTruncated, ...markers });
   await persistHttpEvents();
   await persistBackendHttpAudit();
   const stageOutput = run('adb', ['-s', emulator, 'shell', 'run-as', appPackage, 'cat', `files/${uiStageFileName}`], { allowFailure: true });
   let uiStage = null;
+  let diagnosticRejectedReason = stageOutput.status === 0 ? 'stage-json-invalid' : 'stage-file-unreadable';
   if (stageOutput.status === 0) {
     try {
       const parsed = JSON.parse(stageOutput.stdout);
+      if (attendanceMode) {
+        diagnosticRejectedReason = validateAttendanceStage(parsed, runId, 'Synthetic Attendance Period 1');
+        if (diagnosticRejectedReason === null) uiStage = parsed;
+      } else {
       const allowedStages = new Set(['context-read', 'login-screen-ready-wait', 'backend-issued-session-restored-through-production-repository',
         'login-form-and-submit-ready', 'login-form-fill', 'login-production-viewmodel-submit', 'login-submit-wait',
         'student-role-selection', 'student-dashboard-ready-wait', 'student-dashboard-ready', 'grades-navigation-menu',
         'grades-navigation-selection', 'grades-screen-wait', 'grades-screen-ready', 'grades-data-assertions',
         'period-filter-interaction', 'completed', 'login-failed', 'session-established', 'dashboard-loaded', 'grades-loaded',
-        'raw-auth-refresh-response', 'grades-retry-error-visible', 'grades-retry-tapped', 'grades-recovered']);
+        'raw-auth-refresh-response', 'grades-retry-error-visible', 'grades-retry-tapped', 'grades-recovered',
+      ]);
       const loginStateKeys = ['editableFieldCountAtLeastTwo', 'submitButtonEnabled', 'submitButtonHasClickAction',
         'firstEditableFieldHasText', 'secondEditableFieldHasText', 'firstEditableFieldIsPassword', 'secondEditableFieldIsPassword',
         'viewModelInitialized', 'viewModelLoading', 'viewModelSessionPresent', 'viewModelHasEmailInput', 'viewModelPasswordMeetsMinimumLength',
@@ -674,14 +891,17 @@ async function installAndRun(port) {
         && (parsed.causeClass == null || /^[A-Za-z][A-Za-z0-9_$]{0,79}$/.test(parsed.causeClass))) {
         uiStage = parsed;
       }
+      }
     } catch { /* Invalid device diagnostic is not persisted. */ }
   }
   await writeJson('ui-stage-diagnostic.json', {
-    runId, resultFileRead: stageOutput.status === 0, diagnostic: uiStage, rawOutputPersisted: false,
+    runId, resultFileRead: stageOutput.status === 0, diagnostic: uiStage,
+    ...(attendanceMode ? { diagnosticRejectedReason } : {}), rawOutputPersisted: false,
   });
   if (!markers.resultOk) throw new Error('android-instrumentation-failed-or-unreconciled');
-  if (!integrationMode && !rawRefreshProbe) await persistScreenshots(retry
-    ? [`grades-http-503-${runId}.png`, `grades-recovered-after-retry-${runId}.png`]
+  if (!integrationMode && !rawRefreshProbe) await persistScreenshots(attendanceMode
+    ? [`ls09-attendance-refreshing.png`, `ls09-attendance-503.png`, `ls09-attendance-recovered.png`]
+    : retry ? [`grades-http-503-${runId}.png`, `grades-recovered-after-retry-${runId}.png`]
     : ['grades-before-period-filter.png', 'grades-period-filtered.png']);
   await persistHttpEvents();
   if (integrationMode) reconcileIntegrationAssertions();
@@ -691,7 +911,7 @@ async function installAndRun(port) {
   terminalState = 'COMPLETED';
 }
 
-function parseInstrumentation(stdout, stderr, status) {
+function parseInstrumentation(stdout, stderr, status, includeAttendanceFailure = false) {
   const output = `${stdout}\n${stderr}`;
   const junitPass = output.match(/OK\s*\(\s*(\d+)\s+tests?\s*\)/);
   const statusCount = [...output.matchAll(/INSTRUMENTATION_STATUS:\s*test=/g)].length;
@@ -707,7 +927,8 @@ function parseInstrumentation(stdout, stderr, status) {
   return { testCount: testsRun, resultOk: status === 0 && passed && !failed,
     instrumentationResultOkMarker: instrumentationCode === -1, instrumentationCode: Number.isFinite(instrumentationCode) ? instrumentationCode : null,
     junitPassMarker: junitPass?.[1] === '1', junitFailureMarker: /FAILURES!!!|INSTRUMENTATION_FAILED/.test(output),
-    failureCount, rawOutputPersisted: false };
+    failureCount, rawOutputPersisted: false,
+    ...(includeAttendanceFailure ? { failureDiagnostic: sanitizeAttendanceJUnitFailure(output) } : {}) };
 }
 
 async function persistScreenshots(names) {
@@ -736,7 +957,7 @@ async function persistBackendHttpAudit() {
     ...['auth-service', 'password-verification', 'session-transaction', 'access-token-signing']
       .flatMap((phase) => ['started', 'completed', 'failed'].map((status) => `login-${phase}-${status}`))]);
   const allowedRoutes = new Set(['GET /docs', 'POST /auth/mobile/login', 'POST /auth/refresh', 'GET /auth/me',
-    'GET /student-portal/dashboard', 'GET /student-portal/grades', 'UNCLASSIFIED']);
+    'GET /student-portal/dashboard', 'GET /student-portal/grades', 'GET /student-portal/attendance', 'UNCLASSIFIED']);
   if (records.some((record) => record.runId !== runId || !allowedStages.has(record.stage)
     || !allowedRoutes.has(record.route) || (record.correlationId !== null
       && (typeof record.correlationId !== 'string' || !/^[a-f0-9-]{36}$/.test(record.correlationId))))) {
@@ -746,6 +967,7 @@ async function persistBackendHttpAudit() {
 }
 
 function reconcileAssertions(isRetry) {
+  if (attendanceMode) return reconcileAttendanceAssertions();
   const logins = events.filter((event) => event.route === 'POST /auth/mobile/login' && event.status === 200);
   const backendAudit = directBackendClient ? JSON.parse(run('cat', [join(dir, 'backend-http-audit.json')]).stdout).events : [];
   const backendResponses = (route) => backendAudit.filter((event) => event.route === route
@@ -801,6 +1023,44 @@ function reconcileAssertions(isRetry) {
   if (!assertions.loginHttp200 || !assertions.dashboardHttp200 || !gradesPass
     || (directBackendClient && !assertions.appRefreshHttp200)) throw new Error('http-ui-assertion-reconciliation-failed');
   return writeJson('focal-assertions.json', assertions);
+}
+
+async function reconcileAttendanceAssertions() {
+  const logins = events.filter((event) => event.route === 'POST /auth/mobile/login' && event.status === 200);
+  const dashboards = events.filter((event) => event.route === 'GET /student-portal/dashboard' && event.status === 200);
+  const attendance = events.filter((event) => event.route === 'GET /student-portal/attendance');
+  const uiDiagnostic = JSON.parse(run('cat', [join(dir, 'ui-stage-diagnostic.json')]).stdout).diagnostic;
+  const statusSequence = attendance.map((event) => event.status);
+  const filteredRequests = attendance.filter((event) => event.academicPeriodFilterPresent);
+  const allFilteredRequestsMatch = filteredRequests.length === 2
+    && filteredRequests.every((event) => event.academicPeriodIdSha256 === sha(fixture.academicPeriodId));
+  const sourceSequenceValid = attendance.length === 3
+    && attendance[0].source === 'synthetic-backend'
+    && attendance[1].source === 'run-owned-proxy-control'
+    && attendance[2].source === 'synthetic-backend';
+  const retryUiRecovered = uiDiagnostic?.stage === 'attendance-recovered'
+    && uiDiagnostic?.selectedPeriodLabel === fixture.academicPeriodLabel
+    && Array.isArray(uiDiagnostic.events)
+    && uiDiagnostic.events.includes('filtered-503-visible')
+    && uiDiagnostic.events.includes('retry-tapped')
+    && uiDiagnostic.events.includes('attendance-recovered');
+  const assertions = {
+    runId, scenario, loginHttp200: logins.length === 1, dashboardHttp200: dashboards.length > 0,
+    attendanceHttpStatuses: statusSequence, attendanceRequestCount: attendance.length,
+    initialUnfilteredAttendance200: attendance[0]?.status === 200 && attendance[0]?.academicPeriodFilterPresent === false,
+    selectedPeriodSentAndMatchedByHash: allFilteredRequestsMatch,
+    controlled503Source: 'run-owned-proxy-control', retryUiRecoveredAfterTap: retryUiRecovered,
+    filteredRetryHttp200: attendance[2]?.status === 200 && attendance[2]?.academicPeriodFilterPresent === true,
+    httpCorrelationsPresent: attendance.every((event) => typeof event.correlationId === 'string'),
+    xctestPass: true, commandExitCode: testExit,
+  };
+  if (!retry || !assertions.loginHttp200 || !assertions.dashboardHttp200
+    || JSON.stringify(statusSequence) !== JSON.stringify([200, 503, 200])
+    || !sourceSequenceValid || !allFilteredRequestsMatch || !retryUiRecovered
+    || !assertions.filteredRetryHttp200 || !assertions.httpCorrelationsPresent) {
+    throw new Error('attendance-ui-http-reconciliation-failed');
+  }
+  await writeJson('focal-assertions.json', assertions);
 }
 
 function reconcileRawRefreshAssertions() {
@@ -859,10 +1119,13 @@ async function cleanup() {
     const removeContext = run('adb', ['-s', emulator, 'shell', 'run-as', appPackage, 'rm', '-f', `files/${contextName}`], { allowFailure: true });
     const absent = run('adb', ['-s', emulator, 'shell', 'run-as', appPackage, 'test', '-e', `files/${contextName}`], { allowFailure: true });
     cleanup.contextFileRemoved = removeContext.status === 0 && absent.status !== 0;
-    const uiStageFileName = `ls08-grades-stage-${runId}.json`;
+    const uiStageFileName = `ls${attendanceMode ? '09-attendance' : '08-grades'}-stage-${runId}.json`;
     const removeStageFile = run('adb', ['-s', emulator, 'shell', 'run-as', appPackage, 'rm', '-f', `files/${uiStageFileName}`], { allowFailure: true });
     const stageFileAbsent = run('adb', ['-s', emulator, 'shell', 'run-as', appPackage, 'test', '-e', `files/${uiStageFileName}`], { allowFailure: true });
     cleanup.uiStageFileRemoved = removeStageFile.status === 0 && stageFileAbsent.status !== 0;
+    const removeStageTemporary = run('adb', ['-s', emulator, 'shell', 'run-as', appPackage, 'rm', '-f', `files/${uiStageFileName}.tmp`], { allowFailure: true });
+    const stageTemporaryAbsent = run('adb', ['-s', emulator, 'shell', 'run-as', appPackage, 'test', '-e', `files/${uiStageFileName}.tmp`], { allowFailure: true });
+    cleanup.uiStageTemporaryFileRemoved = removeStageTemporary.status === 0 && stageTemporaryAbsent.status !== 0;
     if (appFilesCreated) {
       run('adb', ['-s', emulator, 'shell', 'run-as', appPackage, 'rmdir', 'files'], { allowFailure: true });
       cleanup.appFilesDirectoryRemoved = run('adb', ['-s', emulator, 'shell', 'run-as', appPackage, 'test', '-d', 'files'], { allowFailure: true }).status !== 0;
@@ -871,7 +1134,7 @@ async function cleanup() {
   if (containerId) {
     const inspect = run('docker', ['inspect', containerId, '--format', '{{.Id}}|{{index .Config.Labels "com.lumino.project"}}|{{index .Config.Labels "com.lumino.task"}}|{{index .Config.Labels "com.lumino.run"}}'], { allowFailure: true });
     if (inspect.status === 0) {
-      const expected = `${containerId}|LuminoStudy|LS-SP01-08|${runId}`;
+      const expected = `${containerId}|LuminoStudy|${taskId}|${runId}`;
       if (inspect.stdout.trim() !== expected) throw new Error('refusing-to-remove-container-owner-mismatch');
       run('docker', ['rm', '-f', containerId]);
     }
@@ -945,6 +1208,11 @@ try {
       terminalState = 'RUNNING_UI_WITH_RUN_OWNED_SESSION_SEED';
       await installAndRun(directBackendClient ? apiPort : proxyPort);
     }
+    else if (attendanceMode) {
+      if (!(await probeBackendLogin(proxyPort, true)) || !sessionSeedTokens) throw new Error('attendance-backend-session-seed-failed');
+      terminalState = 'RUNNING_ATTENDANCE_UI_WITH_BACKEND_SESSION_SEED';
+      await installAndRun(proxyPort);
+    }
     else if (probeLoginBeforeUi) {
       if (!(await probeBackendLogin(proxyPort))) throw new Error('backend-login-preprobe-failed');
       terminalState = 'RUNNING_UI_AFTER_BACKEND_LOGIN_PROBE';
@@ -965,7 +1233,7 @@ try {
   }
   try { cleanupResult = await cleanup(); } catch { cleanupError = 'cleanup-verification-failed'; cleanupResult.cleanupVerification = 'FAILED'; }
   const state = {
-    runId, task: 'LS-SP01-08 Android Grades', state: terminalState,
+    runId, task: `${taskId} Android ${attendanceMode ? 'Attendance' : 'Grades'}`, state: terminalState,
     stage: failedStage ?? stage, cleanupStage: 'CLEANUP', startedAt: startTime, completedAt: now(),
     testStarted, testExitCode: testExit, failedCommand, failedExitCode, error, cleanupError, cleanup: cleanupResult,
   };
@@ -973,8 +1241,8 @@ try {
 }
 
 if (error) {
-  process.stderr.write(`LS-SP01-08 Android runner stopped at ${failedStage ?? stage}: ${error}; runId=${runId}\n`);
+  process.stderr.write(`${taskId} Android runner stopped at ${failedStage ?? stage}: ${error}; runId=${runId}\n`);
   process.exitCode = 1;
 } else {
-  process.stdout.write(`LS-SP01-08 Android ${terminalState}; scenario=${scenario}; runId=${runId}\n`);
+  process.stdout.write(`${taskId} Android ${terminalState}; scenario=${scenario}; runId=${runId}\n`);
 }

@@ -45,7 +45,7 @@ function normalizedRoute(method: string, rawUrl: string): string {
   const route = `${method.toUpperCase()} ${pathname}`;
   return new Set([
     'GET /docs', 'POST /auth/mobile/login', 'POST /auth/refresh', 'GET /auth/me',
-    'GET /student-portal/dashboard', 'GET /student-portal/grades',
+    'GET /student-portal/dashboard', 'GET /student-portal/grades', 'GET /student-portal/attendance',
   ]).has(route) ? route : 'UNCLASSIFIED';
 }
 
@@ -238,8 +238,8 @@ async function bootstrap(): Promise<void> {
       const bodyParsed = request.body !== undefined;
       const base = { runId, correlationId, method, route, contentLength, bodyParsed,
         ...(injectGrades503 ? { testFaultInjected: true } : {}),
-        academicPeriodFilterPresent: route === 'GET /student-portal/grades' && Boolean(academicPeriodId),
-        academicPeriodIdSha256: route === 'GET /student-portal/grades' && academicPeriodId
+        academicPeriodFilterPresent: ['GET /student-portal/grades', 'GET /student-portal/attendance'].includes(route) && Boolean(academicPeriodId),
+        academicPeriodIdSha256: ['GET /student-portal/grades', 'GET /student-portal/attendance'].includes(route) && academicPeriodId
           ? createHash('sha256').update(academicPeriodId).digest('hex') : null };
       persistHttpAudit({ ...base, stage: 'backend-handler-entered', elapsedMs: 0 });
       let finished = false;

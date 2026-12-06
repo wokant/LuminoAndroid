@@ -1,7 +1,9 @@
 package com.wokant.luminostudy.studentdashboard
 
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardFormatting
+import com.wokant.luminostudy.studentdashboard.presentation.formatAttendanceCivilDate
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -73,5 +75,22 @@ class StudentDashboardFormattingTest {
     fun malformedDateValuesRemainVisibleWithoutInventingAReplacement() {
         val raw = "date-pending"
         assertEquals(raw, StudentDashboardFormatting.dateOrDateTime(raw, spanish))
+    }
+
+    @Test
+    fun attendanceUtcMidnightKeepsCivilDateAndOmitsTimeInSpanishAndEnglish() {
+        val wireValue = "2026-12-02T00:00:00.000Z"
+        val expectedSpanish = LocalDate.of(2026, 12, 2)
+            .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(spanish))
+        val expectedEnglish = LocalDate.of(2026, 12, 2)
+            .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(english))
+
+        val spanishDate = formatAttendanceCivilDate(wireValue, spanish)
+        val englishDate = formatAttendanceCivilDate(wireValue, english)
+
+        assertEquals(expectedSpanish, spanishDate)
+        assertEquals(expectedEnglish, englishDate)
+        assertTrue(!spanishDate.contains(":") && !englishDate.contains(":"))
+        assertTrue(!spanishDate.contains("2026-12-01") && !englishDate.contains("2026-12-01"))
     }
 }
