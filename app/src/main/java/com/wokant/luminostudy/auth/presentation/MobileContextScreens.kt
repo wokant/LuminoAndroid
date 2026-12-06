@@ -639,8 +639,9 @@ fun RolePortalScreen(
                 val attendanceState by studentDashboardViewModel.attendanceState.collectAsState()
                 StudentAttendanceScreen(
                     state = attendanceState,
+                    selectionScopeKey = "${context.schoolId}:${context.role.name}",
                     onPeriodSelected = { periodId -> studentDashboardViewModel.loadAttendance(context, periodId) },
-                    onRetry = { studentDashboardViewModel.loadAttendance(context) },
+                    onRetry = { periodId -> studentDashboardViewModel.loadAttendance(context, periodId) },
                     modifier = Modifier.weight(1f)
                 )
             } else {

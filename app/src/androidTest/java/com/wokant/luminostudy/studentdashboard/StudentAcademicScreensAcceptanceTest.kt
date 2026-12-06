@@ -7,6 +7,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -26,6 +29,7 @@ import com.wokant.luminostudy.studentdashboard.domain.StudentGradeSummary
 import com.wokant.luminostudy.studentdashboard.domain.StudentGrades
 import com.wokant.luminostudy.studentdashboard.presentation.StudentAttendanceScreen
 import com.wokant.luminostudy.studentdashboard.presentation.StudentAttendanceUiState
+import com.wokant.luminostudy.studentdashboard.presentation.formatAttendanceCivilDate
 import com.wokant.luminostudy.studentdashboard.presentation.StudentGradesScreen
 import com.wokant.luminostudy.studentdashboard.presentation.StudentGradesUiState
 import com.wokant.luminostudy.studentdashboard.presentation.StudentScheduleScreen
@@ -35,6 +39,7 @@ import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectsScree
 import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectsUiState
 import com.wokant.luminostudy.ui.theme.LuminoStudyTheme
 import java.time.LocalDate
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -176,15 +181,17 @@ class StudentAcademicScreensAcceptanceTest {
 
     @Test
     fun attendanceStatesAndPeriodFilterAreAccessibleAndRetryable() {
-        var state by mutableStateOf<StudentAttendanceUiState>(StudentAttendanceUiState.Loading)
+        var state by mutableStateOf<StudentAttendanceUiState>(StudentAttendanceUiState.Loading())
         var selectedPeriod: String? = null
-        var retries = 0
+        var retryPeriod: String? = null
+        var selectionScopeKey by mutableStateOf("school-a:STUDENT")
         compose.setContent {
             LuminoStudyTheme {
                 StudentAttendanceScreen(
                     state = state,
+                    selectionScopeKey = selectionScopeKey,
                     onPeriodSelected = { selectedPeriod = it },
-                    onRetry = { retries++ },
+                    onRetry = { retryPeriod = it },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -195,14 +202,36 @@ class StudentAcademicScreensAcceptanceTest {
         compose.onNodeWithText(context.getString(R.string.student_attendance_empty)).assertExists()
         compose.runOnIdle { state = StudentAttendanceUiState.NetworkUnavailable }
         compose.onNodeWithTag("student-academic-retry").assertHasClickAction().performClick()
-        compose.runOnIdle { assertEquals(1, retries) }
+        compose.runOnIdle { assertEquals(null, retryPeriod) }
 
         compose.runOnIdle { state = StudentAttendanceUiState.Success(syntheticAttendance()) }
         compose.onNodeWithTag("student-attendance-content").assertExists()
+        compose.onNode(
+            hasText(formatAttendanceCivilDate("2026-12-02T00:00:00.000Z", Locale.getDefault()), substring = true)
+                and hasAnyAncestor(hasTestTag("student-attendance-record"))
+        ).assertExists()
         compose.onNodeWithText("Synthetic Mathematics").assertExists()
         compose.onNodeWithTag("student-attendance-period-filter").assertHasClickAction().performClick()
         compose.onNodeWithText("First term").performClick()
         compose.runOnIdle { assertEquals("synthetic-period", selectedPeriod) }
+
+        compose.runOnIdle { state = StudentAttendanceUiState.Loading(syntheticAttendance()) }
+        compose.onNodeWithTag("student-attendance-refreshing").assertExists()
+        compose.onNodeWithTag("student-attendance-period-filter").assertTextContains("First term")
+        compose.onNodeWithText("Synthetic Mathematics").assertExists()
+
+        compose.runOnIdle { state = StudentAttendanceUiState.Success(syntheticAttendance()) }
+        compose.onNodeWithTag("student-attendance-period-filter").assertTextContains("First term")
+
+        compose.runOnIdle { state = StudentAttendanceUiState.NetworkUnavailable }
+        compose.onNodeWithTag("student-academic-retry").assertHasClickAction().performClick()
+        compose.runOnIdle { assertEquals("synthetic-period", retryPeriod) }
+
+        compose.runOnIdle {
+            selectionScopeKey = "school-b:STUDENT"
+            state = StudentAttendanceUiState.Success(syntheticAttendance())
+        }
+        compose.onNodeWithTag("student-attendance-period-filter").assertTextContains(context.getString(R.string.student_academic_all_periods))
     }
 
     private fun syntheticGrades(
@@ -221,7 +250,7 @@ class StudentAcademicScreensAcceptanceTest {
     private fun syntheticAttendance(
         hasActiveEnrollment: Boolean = true,
         items: List<StudentAttendanceItem> = listOf(
-            StudentAttendanceItem("synthetic-attendance", "2026-12-02T09:00:00Z", "PRESENT", null, "Synthetic Mathematics", "Synthetic Teacher")
+            StudentAttendanceItem("synthetic-attendance", "2026-12-02T00:00:00.000Z", "PRESENT", null, "Synthetic Mathematics", "Synthetic Teacher")
         )
     ) = StudentAttendance(
         hasActiveEnrollment = hasActiveEnrollment,

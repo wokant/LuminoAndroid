@@ -32,7 +32,15 @@ import com.wokant.luminostudy.R
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendance
 import com.wokant.luminostudy.studentdashboard.domain.StudentGradeItem
 import com.wokant.luminostudy.studentdashboard.domain.StudentGrades
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Locale
+
+internal fun formatAttendanceCivilDate(value: String, locale: Locale): String {
+    val civilDate = runCatching { LocalDate.parse(value.take(10)) }.getOrNull() ?: return value
+    return civilDate.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))
+}
 
 @Composable
 fun StudentGradesScreen(
@@ -127,28 +135,45 @@ private fun GradeCard(grade: StudentGradeItem) {
 @Composable
 fun StudentAttendanceScreen(
     state: StudentAttendanceUiState,
+    selectionScopeKey: String = "",
     onPeriodSelected: (String?) -> Unit,
-    onRetry: () -> Unit,
+    onRetry: (String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var selectedPeriod by rememberSaveable(selectionScopeKey) { mutableStateOf<String?>(null) }
     when (state) {
-        StudentAttendanceUiState.Idle, StudentAttendanceUiState.Loading -> LoadingScreen(R.string.student_attendance_loading, modifier)
-        is StudentAttendanceUiState.Success -> AttendanceContent(state.attendance, onPeriodSelected, modifier)
-        is StudentAttendanceUiState.Empty -> EmptyScreen(
-            title = R.string.nav_attendance,
-            message = if (state.attendance.hasActiveEnrollment) R.string.student_attendance_empty else R.string.student_attendance_no_enrollment,
-            modifier = modifier,
-            showReset = state.attendance.periods.isNotEmpty(),
-            onReset = { onPeriodSelected(null) }
+        StudentAttendanceUiState.Idle -> LoadingScreen(R.string.student_attendance_loading, modifier)
+        is StudentAttendanceUiState.Loading -> state.previousAttendance?.let { attendance ->
+            AttendanceContent(attendance, selectedPeriod, { periodId ->
+                selectedPeriod = periodId
+                onPeriodSelected(periodId)
+            }, modifier, isRefreshing = true)
+        } ?: LoadingScreen(R.string.student_attendance_loading, modifier)
+        is StudentAttendanceUiState.Success -> AttendanceContent(state.attendance, selectedPeriod, { periodId ->
+            selectedPeriod = periodId
+            onPeriodSelected(periodId)
+        }, modifier)
+        is StudentAttendanceUiState.Empty -> AttendanceEmptyContent(
+            attendance = state.attendance,
+            selectedPeriod = selectedPeriod,
+            onPeriodSelected = { periodId ->
+                selectedPeriod = periodId
+                onPeriodSelected(periodId)
+            },
+            modifier = modifier
         )
-        else -> FailureScreen(state.attendanceFailureMessage(), R.string.nav_attendance, onRetry, modifier)
+        else -> FailureScreen(state.attendanceFailureMessage(), R.string.nav_attendance, { onRetry(selectedPeriod) }, modifier)
     }
 }
 
 @Composable
-private fun AttendanceContent(attendance: StudentAttendance, onPeriodSelected: (String?) -> Unit, modifier: Modifier) {
-    var expanded by remember { mutableStateOf(false) }
-    var selectedPeriod by rememberSaveable { mutableStateOf<String?>(null) }
+private fun AttendanceContent(
+    attendance: StudentAttendance,
+    selectedPeriod: String?,
+    onPeriodSelected: (String?) -> Unit,
+    modifier: Modifier,
+    isRefreshing: Boolean = false
+) {
     LazyColumn(
         modifier = modifier.fillMaxSize().testTag("student-attendance-content"),
         contentPadding = PaddingValues(16.dp),
@@ -156,22 +181,14 @@ private fun AttendanceContent(attendance: StudentAttendance, onPeriodSelected: (
     ) {
         if (attendance.periods.isNotEmpty()) {
             item(key = "period-filter") {
-                Column {
-                    TextButton(onClick = { expanded = true }, modifier = Modifier.testTag("student-attendance-period-filter")) {
-                        Text(attendance.periods.firstOrNull { it.id == selectedPeriod }?.name ?: stringResource(R.string.student_academic_all_periods))
-                    }
-                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.student_academic_all_periods)) },
-                            onClick = { selectedPeriod = null; expanded = false; onPeriodSelected(null) }
-                        )
-                        attendance.periods.forEach { period ->
-                            DropdownMenuItem(
-                                text = { Text(period.name) },
-                                onClick = { selectedPeriod = period.id; expanded = false; onPeriodSelected(period.id) }
-                            )
-                        }
-                    }
+                AttendancePeriodFilter(attendance, selectedPeriod, onPeriodSelected)
+            }
+        }
+        if (isRefreshing) {
+            item(key = "attendance-refreshing") {
+                Row(Modifier.testTag("student-attendance-refreshing"), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    CircularProgressIndicator()
+                    Text(stringResource(R.string.student_attendance_loading), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -189,15 +206,60 @@ private fun AttendanceContent(attendance: StudentAttendance, onPeriodSelected: (
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = MaterialTheme.shapes.large
             ) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp).testTag("student-attendance-record"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        stringResource(R.string.student_attendance_date_status, StudentDashboardFormatting.dateOrDateTime(item.attendanceDate, Locale.getDefault()), item.status.attendanceLabel()),
+                        stringResource(R.string.student_attendance_date_status, formatAttendanceCivilDate(item.attendanceDate, Locale.getDefault()), item.status.attendanceLabel()),
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(item.subjectName, style = MaterialTheme.typography.bodyLarge)
                     Text(stringResource(R.string.student_attendance_teacher, item.teacherName), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     item.note?.takeIf(String::isNotBlank)?.let { Text(stringResource(R.string.student_attendance_note, it), style = MaterialTheme.typography.bodyMedium) }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttendanceEmptyContent(
+    attendance: StudentAttendance,
+    selectedPeriod: String?,
+    onPeriodSelected: (String?) -> Unit,
+    modifier: Modifier
+) {
+    Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (attendance.periods.isNotEmpty()) AttendancePeriodFilter(attendance, selectedPeriod, onPeriodSelected)
+        EmptyScreen(
+            title = R.string.nav_attendance,
+            message = if (attendance.hasActiveEnrollment) R.string.student_attendance_empty else R.string.student_attendance_no_enrollment,
+            modifier = Modifier.weight(1f),
+            showReset = attendance.periods.isNotEmpty() && selectedPeriod != null,
+            onReset = { onPeriodSelected(null) }
+        )
+    }
+}
+
+@Composable
+private fun AttendancePeriodFilter(
+    attendance: StudentAttendance,
+    selectedPeriod: String?,
+    onPeriodSelected: (String?) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Column {
+        TextButton(onClick = { expanded = true }, modifier = Modifier.testTag("student-attendance-period-filter")) {
+            Text(attendance.periods.firstOrNull { it.id == selectedPeriod }?.name ?: stringResource(R.string.student_academic_all_periods))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.student_academic_all_periods)) },
+                onClick = { expanded = false; onPeriodSelected(null) }
+            )
+            attendance.periods.forEach { period ->
+                DropdownMenuItem(
+                    text = { Text(period.name) },
+                    onClick = { expanded = false; onPeriodSelected(period.id) }
+                )
             }
         }
     }
