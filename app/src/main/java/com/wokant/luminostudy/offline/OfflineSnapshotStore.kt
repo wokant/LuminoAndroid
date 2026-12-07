@@ -1,0 +1,469 @@
+package com.wokant.luminostudy.offline
+
+import androidx.room.withTransaction
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.util.concurrent.atomic.AtomicLong
+
+data class OfflineSnapshot(
+    val allowlistedPayload: ByteArray,
+    val lastUpdatedEpochMillis: Long,
+    val stale: Boolean,
+)
+
+interface OfflineTimeSource {
+    fun wallClockMillis(): Long
+    fun elapsedRealtimeMillis(): Long
+    /** Null means boot continuity cannot be proven, so offline access must fail closed. */
+    fun bootCount(): Long?
+}
+
+class AndroidOfflineTimeSource(private val context: android.content.Context) : OfflineTimeSource {
+    override fun wallClockMillis(): Long = System.currentTimeMillis()
+    override fun elapsedRealtimeMillis(): Long = android.os.SystemClock.elapsedRealtime()
+    override fun bootCount(): Long? = runCatching {
+        android.provider.Settings.Global.getInt(
+            context.contentResolver,
+            android.provider.Settings.Global.BOOT_COUNT,
+        ).toLong().takeIf { it >= 0L }
+    }.getOrNull()
+}
+
+/** Generic encrypted substrate. Callers must pass only a reviewed allowlisted projection. */
+class OfflineSnapshotStore(
+    private val database: OfflinePersistenceDatabase,
+    private val keys: OfflineCryptoKeyProvider,
+    private val time: OfflineTimeSource,
+    private val grantVerifier: OfflineGrantVerifier,
+) {
+    private val mutex = Mutex()
+    private val generation = AtomicLong(0)
+    @Volatile private var authorizationOpen = false
+    @Volatile private var activeGrant: VerifiedOfflineGrant? = null
+    @Volatile private var securityBlocked = false
+    @Volatile private var requiresFreshOnlineGrant = false
+
+    fun captureWriteGeneration(): Long = generation.get()
+
+    /** HTTP 401 gates every cached read until session/context/grant validation succeeds again. */
+    fun blockAfterUnauthorized() {
+        authorizationOpen = false
+        activeGrant = null
+        requiresFreshOnlineGrant = true
+        generation.incrementAndGet()
+    }
+
+    fun blockAfterContextChange() {
+        authorizationOpen = false
+        activeGrant = null
+        requiresFreshOnlineGrant = true
+        generation.incrementAndGet()
+    }
+
+    suspend fun acceptAndStoreGrant(
+        compactJws: String,
+        expectedContext: OfflineContext,
+    ): AcceptedOfflineGrant = mutex.withLock {
+        if (securityBlocked) throw OfflinePersistenceUnavailableException()
+        val bootCount = time.bootCount() ?: throw OfflineGrantRejectedException()
+        val accepted = grantVerifier.acceptOnline(
+            compactJws = compactJws,
+            expectedContext = expectedContext,
+            wallClockMillis = time.wallClockMillis(),
+            elapsedRealtimeMillis = time.elapsedRealtimeMillis(),
+            bootCount = bootCount,
+        )
+        val contextTag = grantStorageKey(expectedContext)
+        val (alias, encrypted) = keys.encryptNewRecord(
+            encodeGrant(expectedContext, accepted),
+            grantAad(contextTag),
+        )
+        val old = database.grants().find(contextTag)
+        try {
+            database.withTransaction {
+                if (securityBlocked) throw OfflinePersistenceUnavailableException()
+                database.grants().upsert(OfflineGrantEntity(contextTag, alias, encrypted.nonce, encrypted.bytes))
+            }
+            old?.let { keys.deleteRecordKey(it.keyAlias) }
+        } catch (error: Exception) {
+            keys.deleteRecordKey(alias)
+            throw error
+        }
+        authorizationOpen = false
+        activeGrant = null
+        requiresFreshOnlineGrant = false
+        accepted
+    }
+
+    suspend fun restoreStoredGrant(expectedContext: OfflineContext): AcceptedOfflineGrant? = mutex.withLock {
+        restoreStoredGrantLocked(expectedContext)
+    }
+
+    suspend fun activateFromStoredGrant(partition: OfflinePartition): Boolean =
+        runCatching { activateAfterVerifiedContext(partition); true }.getOrDefault(false)
+
+    suspend fun onApplicationStart() = purgeExpired()
+    suspend fun onForeground() = purgeExpired()
+    suspend fun onConnectionRestored() = purgeExpired()
+
+    /** HTTP 403 invalidates only the denied partition after closing the authorization gate. */
+    suspend fun invalidateForbidden(partition: OfflinePartition) {
+        authorizationOpen = false
+        activeGrant = null
+        requiresFreshOnlineGrant = true
+        generation.incrementAndGet()
+        invalidateOne(partition)
+        invalidateGrant(partition.context)
+    }
+
+    suspend fun save(
+        partition: OfflinePartition,
+        allowlistedPayload: ByteArray,
+        lastUpdatedEpochMillis: Long,
+        expectedGeneration: Long = generation.get(),
+    ) = mutex.withLock {
+        purgeExpiredLocked()
+        require(allowlistedPayload.size in 1..MAX_PAYLOAD_BYTES)
+        val grant = activeGrant ?: throw OfflineGrantRejectedException()
+        val nowElapsed = time.elapsedRealtimeMillis()
+        val currentBootCount = time.bootCount() ?: throw OfflineGrantRejectedException()
+        if (!authorizationOpen || securityBlocked || requiresFreshOnlineGrant ||
+            expectedGeneration != generation.get() || !grant.authorizes(partition, nowElapsed, currentBootCount)
+        ) {
+            throw OfflineGrantRejectedException()
+        }
+        val tag = keys.opaquePartitionTag(partition.canonical())
+        val envelope = encodeSnapshot(
+            partition, allowlistedPayload, lastUpdatedEpochMillis, nowElapsed, currentBootCount,
+            partition.module.freshnessMillis,
+        )
+        val aad = aad(tag)
+        val (alias, encrypted) = keys.encryptNewRecord(envelope, aad)
+        val old = database.envelopes().find(tag)
+        try {
+            if (expectedGeneration != generation.get() || !authorizationOpen || requiresFreshOnlineGrant ||
+                !grant.authorizes(partition, time.elapsedRealtimeMillis(), time.bootCount())
+            ) {
+                throw OfflineGrantRejectedException()
+            }
+            database.withTransaction {
+                if (expectedGeneration != generation.get() || !authorizationOpen || securityBlocked) {
+                    throw OfflineGrantRejectedException()
+                }
+                database.envelopes().upsert(
+                    OfflineEnvelopeEntity(tag, alias, encrypted.nonce, encrypted.bytes),
+                )
+            }
+            old?.let { keys.deleteRecordKey(it.keyAlias) }
+        } catch (error: Exception) {
+            keys.deleteRecordKey(alias)
+            throw error
+        }
+    }
+
+    suspend fun read(partition: OfflinePartition): OfflineSnapshot? = mutex.withLock {
+        purgeExpiredLocked()
+        val grant = activeGrant ?: return@withLock null
+        val nowElapsed = time.elapsedRealtimeMillis()
+        if (!authorizationOpen || securityBlocked || requiresFreshOnlineGrant ||
+            !grant.authorizes(partition, nowElapsed, time.bootCount())
+        ) {
+            return@withLock null
+        }
+        val tag = keys.opaquePartitionTag(partition.canonical())
+        val row = database.envelopes().find(tag) ?: return@withLock null
+        try {
+            val decoded = decodeSnapshot(
+                keys.decryptRecord(row.keyAlias, row.nonce, row.ciphertext, aad(tag)),
+            )
+            val age = nowElapsed - decoded.downloadedElapsedRealtimeMillis
+            if (age < 0 || age >= MAX_RETENTION_MILLIS ||
+                !decoded.partitionCanonical.contentEquals(partition.canonical()) ||
+                !grant.authorizes(partition, time.elapsedRealtimeMillis(), time.bootCount()) || !authorizationOpen ||
+                securityBlocked || requiresFreshOnlineGrant
+            ) {
+                invalidateEntity(row)
+                return@withLock null
+            }
+            OfflineSnapshot(
+                allowlistedPayload = decoded.payload,
+                lastUpdatedEpochMillis = decoded.lastUpdatedEpochMillis,
+                stale = age >= decoded.freshnessMillis,
+            )
+        } catch (_: Exception) {
+            invalidateEntity(row)
+            null
+        }
+    }
+
+    /** Purge is best-effort; access is denied as soon as a snapshot is logically expired. */
+    suspend fun purgeExpired() = mutex.withLock { purgeExpiredLocked() }
+
+    private suspend fun purgeExpiredLocked() {
+        try {
+            val now = time.elapsedRealtimeMillis()
+            val currentBootCount = time.bootCount()
+            for (row in database.envelopes().all()) {
+                try {
+                    val decoded = decodeSnapshot(keys.decryptRecord(row.keyAlias, row.nonce, row.ciphertext, aad(row.opaqueStorageKey)))
+                    val age = now - decoded.downloadedElapsedRealtimeMillis
+                    if (currentBootCount == null || decoded.downloadedBootCount != currentBootCount ||
+                        age < 0 || age >= MAX_RETENTION_MILLIS
+                    ) invalidateEntity(row)
+                } catch (_: Exception) {
+                    invalidateEntity(row)
+                }
+            }
+            for (row in database.grants().all()) {
+                try {
+                    val decoded = decodeGrant(keys.decryptRecord(row.keyAlias, row.nonce, row.ciphertext, grantAad(row.opaqueContextKey)))
+                    val age = now - decoded.anchor.capturedElapsedRealtimeMillis
+                    if (currentBootCount == null || decoded.anchor.bootCount != currentBootCount ||
+                        age < 0 || now >= decoded.anchor.expiresElapsedRealtimeMillis ||
+                        decoded.anchor.expiresElapsedRealtimeMillis - decoded.anchor.capturedElapsedRealtimeMillis > MAX_OFFLINE_MILLIS
+                    ) invalidateGrantEntity(row)
+                } catch (_: Exception) {
+                    invalidateGrantEntity(row)
+                }
+            }
+        } catch (_: Exception) {
+            blockForStorageFailure()
+            throw OfflinePersistenceUnavailableException()
+        }
+    }
+
+    /** Call for logout, account/context change, app startup and reconnect before exposing local data. */
+    suspend fun invalidateAll() = mutex.withLock {
+        authorizationOpen = false
+        activeGrant = null
+        requiresFreshOnlineGrant = true
+        securityBlocked = true
+        generation.incrementAndGet()
+        var keyDeletionSucceeded = true
+        database.envelopes().all().forEach { row ->
+            try { keys.deleteRecordKey(row.keyAlias) } catch (_: Exception) { keyDeletionSucceeded = false }
+        }
+        database.grants().all().forEach { row ->
+            try { keys.deleteRecordKey(row.keyAlias) } catch (_: Exception) { keyDeletionSucceeded = false }
+        }
+        try { keys.deleteAllOfflineKeys() } catch (_: Exception) { keyDeletionSucceeded = false }
+        try { database.envelopes().deleteAll() } catch (_: Exception) { keyDeletionSucceeded = false }
+        try { database.grants().deleteAll() } catch (_: Exception) { keyDeletionSucceeded = false }
+        securityBlocked = !keyDeletionSucceeded
+        if (!keyDeletionSucceeded) throw OfflinePersistenceUnavailableException()
+    }
+
+    /** Remains closed after any failed logout/key invalidation. A new process starts closed. */
+    suspend fun activateAfterVerifiedContext(partition: OfflinePartition) = mutex.withLock {
+        if (securityBlocked) throw OfflinePersistenceUnavailableException()
+        if (requiresFreshOnlineGrant) throw OfflineGrantRejectedException()
+        val accepted = restoreStoredGrantLocked(partition.context) ?: throw OfflineGrantRejectedException()
+        val grant = accepted.verified
+        if (!grant.authorizes(partition, time.elapsedRealtimeMillis(), time.bootCount())) throw OfflineGrantRejectedException()
+        activeGrant = grant
+        authorizationOpen = true
+    }
+
+    private suspend fun restoreStoredGrantLocked(expectedContext: OfflineContext): AcceptedOfflineGrant? {
+        if (securityBlocked) return null
+        val contextTag = grantStorageKey(expectedContext)
+        val row = try {
+            database.grants().find(contextTag) ?: return null
+        } catch (_: Exception) {
+            blockForStorageFailure()
+            return null
+        }
+        return try {
+            val stored = decodeGrant(keys.decryptRecord(row.keyAlias, row.nonce, row.ciphertext, grantAad(contextTag)))
+            if (!stored.contextCanonical.contentEquals(expectedContext.canonical())) {
+                invalidateGrantEntity(row)
+                return null
+            }
+            val verified = grantVerifier.restoreStored(
+                compactJws = stored.compactJws,
+                trustedJwks = stored.trustedJwks,
+                anchor = stored.anchor,
+                currentContext = expectedContext,
+                currentElapsedRealtimeMillis = time.elapsedRealtimeMillis(),
+                currentBootCount = time.bootCount(),
+            )
+            AcceptedOfflineGrant(stored.compactJws, stored.trustedJwks, verified)
+        } catch (_: Exception) {
+            try {
+                invalidateGrantEntity(row)
+            } catch (_: Exception) {
+                blockForStorageFailure()
+            }
+            null
+        }
+    }
+
+    private fun blockForStorageFailure() {
+        authorizationOpen = false
+        activeGrant = null
+        requiresFreshOnlineGrant = true
+        securityBlocked = true
+        generation.incrementAndGet()
+    }
+
+    private suspend fun invalidateOne(partition: OfflinePartition) = mutex.withLock {
+        val tag = keys.opaquePartitionTag(partition.canonical())
+        val row = database.envelopes().find(tag) ?: return@withLock
+        invalidateEntity(row)
+    }
+
+    private suspend fun invalidateGrant(context: OfflineContext) = mutex.withLock {
+        val row = database.grants().find(grantStorageKey(context)) ?: return@withLock
+        invalidateGrantEntity(row)
+    }
+
+    private suspend fun invalidateGrantEntity(row: OfflineGrantEntity) {
+        keys.deleteRecordKey(row.keyAlias)
+        database.grants().delete(row.opaqueContextKey)
+    }
+
+    private suspend fun invalidateEntity(row: OfflineEnvelopeEntity) {
+        // Destroy the device-bound key before best-effort row/WAL purging.
+        keys.deleteRecordKey(row.keyAlias)
+        database.envelopes().delete(row.opaqueStorageKey)
+    }
+
+    private fun aad(tag: String): ByteArray = lengthPrefixed(listOf("lumino-offline-envelope-v1", tag))
+    private fun grantAad(tag: String): ByteArray = lengthPrefixed(listOf("lumino-offline-grant-envelope-v1", tag))
+    private fun grantStorageKey(context: OfflineContext): String = keys.opaquePartitionTag(
+        lengthPrefixedBytes(listOf("lumino-offline-grant-key-v1".toByteArray(Charsets.UTF_8), context.canonical())),
+    )
+
+    private fun encodeGrant(context: OfflineContext, accepted: AcceptedOfflineGrant): ByteArray = ByteArrayOutputStream().use { bytes ->
+        DataOutputStream(bytes).use { out ->
+            out.write(GRANT_MAGIC)
+            out.writeInt(ENVELOPE_VERSION)
+            out.writeSized(context.canonical(), MAX_SCOPE_BYTES)
+            out.writeLong(accepted.verified.anchor.capturedWallClockMillis)
+            out.writeLong(accepted.verified.anchor.capturedElapsedRealtimeMillis)
+            out.writeLong(accepted.verified.anchor.expiresElapsedRealtimeMillis)
+            out.writeLong(accepted.verified.anchor.bootCount)
+            out.writeSized(accepted.compactJws.toByteArray(Charsets.UTF_8), MAX_GRANT_BYTES)
+            out.writeSized(accepted.trustedJwks.version.toByteArray(Charsets.UTF_8), MAX_TEXT_BYTES)
+            require(accepted.trustedJwks.keys.size in 1..MAX_TRUSTED_KEYS)
+            out.writeInt(accepted.trustedJwks.keys.size)
+            accepted.trustedJwks.keys.forEach { key ->
+                out.writeSized(key.kid.toByteArray(Charsets.UTF_8), MAX_TEXT_BYTES)
+                out.writeSized(key.kty.toByteArray(Charsets.UTF_8), MAX_TEXT_BYTES)
+                out.writeSized(key.crv.toByteArray(Charsets.UTF_8), MAX_TEXT_BYTES)
+                out.writeSized(key.x.toByteArray(Charsets.UTF_8), MAX_TEXT_BYTES)
+                out.writeSized(key.y.toByteArray(Charsets.UTF_8), MAX_TEXT_BYTES)
+                out.writeSized(key.alg.toByteArray(Charsets.UTF_8), MAX_TEXT_BYTES)
+                out.writeSized(key.use.toByteArray(Charsets.UTF_8), MAX_TEXT_BYTES)
+            }
+        }
+        bytes.toByteArray()
+    }
+
+    private fun decodeGrant(bytes: ByteArray): DecodedGrant = DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+        val magic = ByteArray(GRANT_MAGIC.size).also(input::readFully)
+        if (!magic.contentEquals(GRANT_MAGIC) || input.readInt() != ENVELOPE_VERSION) throw OfflinePersistenceUnavailableException()
+        val context = input.readSized(MAX_SCOPE_BYTES)
+        val anchor = OfflineGrantAnchor(input.readLong(), input.readLong(), input.readLong(), input.readLong())
+        val compact = input.readSized(MAX_GRANT_BYTES).toString(Charsets.UTF_8)
+        val jwksVersion = input.readSized(MAX_TEXT_BYTES).toString(Charsets.UTF_8)
+        val count = input.readInt().also { if (it !in 1..MAX_TRUSTED_KEYS) throw OfflinePersistenceUnavailableException() }
+        val keys = List(count) {
+            OfflinePublicJwk(
+                kid = input.readSized(MAX_TEXT_BYTES).toString(Charsets.UTF_8),
+                kty = input.readSized(MAX_TEXT_BYTES).toString(Charsets.UTF_8),
+                crv = input.readSized(MAX_TEXT_BYTES).toString(Charsets.UTF_8),
+                x = input.readSized(MAX_TEXT_BYTES).toString(Charsets.UTF_8),
+                y = input.readSized(MAX_TEXT_BYTES).toString(Charsets.UTF_8),
+                alg = input.readSized(MAX_TEXT_BYTES).toString(Charsets.UTF_8),
+                use = input.readSized(MAX_TEXT_BYTES).toString(Charsets.UTF_8),
+            )
+        }
+        if (input.available() != 0) throw OfflinePersistenceUnavailableException()
+        DecodedGrant(context, compact, TrustedOfflineJwks(jwksVersion, keys), anchor)
+    }
+
+    private fun DataOutputStream.writeSized(value: ByteArray, maximum: Int) {
+        require(value.size in 1..maximum)
+        writeInt(value.size)
+        write(value)
+    }
+
+    private fun DataInputStream.readSized(maximum: Int): ByteArray {
+        val size = readInt().also { if (it !in 1..maximum) throw OfflinePersistenceUnavailableException() }
+        return ByteArray(size).also(::readFully)
+    }
+
+    private fun encodeSnapshot(
+        partition: OfflinePartition,
+        payload: ByteArray,
+        lastUpdated: Long,
+        downloadedElapsed: Long,
+        downloadedBootCount: Long,
+        freshness: Long,
+    ): ByteArray = ByteArrayOutputStream().use { bytes ->
+        DataOutputStream(bytes).use { out ->
+            out.write(MAGIC)
+            out.writeInt(ENVELOPE_VERSION)
+            val scope = partition.canonical()
+            out.writeInt(scope.size)
+            out.write(scope)
+            out.writeLong(lastUpdated)
+            out.writeLong(downloadedElapsed)
+            out.writeLong(downloadedBootCount)
+            out.writeLong(freshness)
+            out.writeInt(payload.size)
+            out.write(payload)
+        }
+        bytes.toByteArray()
+    }
+
+    private fun decodeSnapshot(bytes: ByteArray): DecodedSnapshot = DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+        val magic = ByteArray(MAGIC.size).also(input::readFully)
+        if (!magic.contentEquals(MAGIC) || input.readInt() != ENVELOPE_VERSION) throw OfflinePersistenceUnavailableException()
+        val scopeSize = input.readInt().also { if (it !in 1..MAX_SCOPE_BYTES) throw OfflinePersistenceUnavailableException() }
+        val scope = ByteArray(scopeSize).also(input::readFully)
+        val lastUpdated = input.readLong()
+        val downloadedElapsed = input.readLong()
+        val downloadedBootCount = input.readLong()
+        val freshness = input.readLong().also { if (it <= 0 || it > MAX_FRESHNESS_MILLIS) throw OfflinePersistenceUnavailableException() }
+        val payloadSize = input.readInt().also { if (it !in 1..MAX_PAYLOAD_BYTES) throw OfflinePersistenceUnavailableException() }
+        val payload = ByteArray(payloadSize).also(input::readFully)
+        if (input.available() != 0) throw OfflinePersistenceUnavailableException()
+        DecodedSnapshot(scope, payload, lastUpdated, downloadedElapsed, downloadedBootCount, freshness)
+    }
+
+    private data class DecodedSnapshot(
+        val partitionCanonical: ByteArray,
+        val payload: ByteArray,
+        val lastUpdatedEpochMillis: Long,
+        val downloadedElapsedRealtimeMillis: Long,
+        val downloadedBootCount: Long,
+        val freshnessMillis: Long,
+    )
+
+    private data class DecodedGrant(
+        val contextCanonical: ByteArray,
+        val compactJws: String,
+        val trustedJwks: TrustedOfflineJwks,
+        val anchor: OfflineGrantAnchor,
+    )
+
+    private companion object {
+        const val ENVELOPE_VERSION = 2
+        const val MAX_PAYLOAD_BYTES = 1024 * 1024
+        const val MAX_SCOPE_BYTES = 2048
+        const val MAX_RETENTION_MILLIS = 7 * 24 * 60 * 60 * 1000L
+        const val MAX_FRESHNESS_MILLIS = 24 * 60 * 60 * 1000L
+        val MAGIC = byteArrayOf(0x4c, 0x53, 0x50, 0x45)
+        val GRANT_MAGIC = byteArrayOf(0x4c, 0x53, 0x47, 0x52)
+        const val MAX_OFFLINE_MILLIS = 8 * 60 * 60 * 1000L
+        const val MAX_GRANT_BYTES = 8192
+        const val MAX_TEXT_BYTES = 128
+        const val MAX_TRUSTED_KEYS = 8
+    }
+}

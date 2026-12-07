@@ -12,6 +12,7 @@ import com.wokant.luminostudy.auth.domain.MobileContextStore
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
+import com.wokant.luminostudy.offline.OfflineSnapshotStore
 import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.domain.model.toDomainSessionUser
 import com.wokant.luminostudy.network.ApiFailure
@@ -38,7 +39,8 @@ class AuthRepositoryImpl @Inject constructor(
     private val tokenManager: SessionTokenManager,
     private val logoutRevoker: PendingMobileLogoutRevoker,
     private val json: Json,
-    private val contextStore: MobileContextStore? = null
+    private val contextStore: MobileContextStore? = null,
+    private val offlineSnapshotStore: OfflineSnapshotStore? = null,
 ) : AuthRepository {
     private val mutableSession = MutableStateFlow<SessionUser?>(null)
     override val session: StateFlow<SessionUser?> = mutableSession.asStateFlow()
@@ -51,6 +53,7 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     private fun clearSessionAfterTokenInvalidation(invalidatedGeneration: Long) {
+        offlineSnapshotStore?.blockAfterUnauthorized()
         synchronized(stateLock) {
             val currentTokens = tokenManager.snapshot()
             if (currentTokens.generation != invalidatedGeneration ||
@@ -63,6 +66,8 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     override suspend fun login(email: String, password: String): SessionUser = authTransitionMutex.withLock {
+        offlineSnapshotStore?.blockAfterContextChange()
+        runCatching { offlineSnapshotStore?.invalidateAll() }
         val (operationEpoch, previousCredentials) = synchronized(stateLock) {
             sessionEpoch += 1
             mutableSession.value = null
@@ -162,6 +167,8 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     override suspend fun logout(): LogoutOutcome = authTransitionMutex.withLock {
+        offlineSnapshotStore?.blockAfterContextChange()
+        runCatching { offlineSnapshotStore?.invalidateAll() }
         val (logoutEpoch, credentials, profile) = synchronized(stateLock) {
             Triple(sessionEpoch, tokenManager.snapshot(), mutableSession.value)
         }
@@ -204,7 +211,9 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     override suspend fun logoutAll(): Boolean = authTransitionMutex.withLock {
+        offlineSnapshotStore?.blockAfterContextChange()
         withContext(NonCancellable) {
+            runCatching { offlineSnapshotStore?.invalidateAll() }
             val (logoutEpoch, credentials) = synchronized(stateLock) {
                 sessionEpoch += 1
                 sessionEpoch to tokenManager.snapshot()
@@ -292,12 +301,11 @@ class AuthRepositoryImpl @Inject constructor(
     /** Keeps terminal errors for the same session, but never applies their cleanup to a newer one. */
     private fun preserveFailureForCurrentSession(operation: SessionOperation): Boolean = synchronized(stateLock) {
         if (isCurrentLocked(operation)) return@synchronized true
-        val sameSessionWasInvalidated = sessionEpoch == operation.epoch && run {
-            val tokens = tokenManager.snapshot()
-            tokens.access == null && tokens.refresh == null
-        }
-        if (!sameSessionWasInvalidated) throw SessionOperationSupersededException()
-        clearSessionIfEmptyLocked(operation.epoch)
+        val tokens = tokenManager.snapshot()
+        if (tokens.access != null || tokens.refresh != null) throw SessionOperationSupersededException()
+        // A 401 may have already invalidated this operation through the token listener,
+        // which advances the epoch before this terminal failure is handled.
+        if (sessionEpoch == operation.epoch) clearSessionIfEmptyLocked(operation.epoch)
         false
     }
 

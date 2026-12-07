@@ -9,6 +9,7 @@ import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.network.ApiFailure
+import com.wokant.luminostudy.offline.OfflineSnapshotStore
 import com.wokant.luminostudy.R
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -47,13 +48,15 @@ enum class ContextUiMessage(val resourceId: Int) {
 @HiltViewModel
 class MobileContextViewModel @Inject constructor(
     private val authRepository: AuthRepository,
-    private val contextStore: MobileContextStore
+    private val contextStore: MobileContextStore,
+    private val offlineSnapshotStore: OfflineSnapshotStore? = null,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<MobileContextUiState>(MobileContextUiState.Loading)
     val state: StateFlow<MobileContextUiState> = mutableState.asStateFlow()
     private val generation = AtomicLong(0)
     private var currentUserId: String? = null
     private var selectionJob: Job? = null
+    private var lastChosenContext: Pair<String, MobileContext>? = null
 
     init {
         viewModelScope.launch {
@@ -63,7 +66,14 @@ class MobileContextViewModel @Inject constructor(
                 if (user == null) {
                     val previousUserId = currentUserId
                     currentUserId = null
-                    if (previousUserId != null) contextStore.clear()
+                    if (previousUserId != null) {
+                        offlineSnapshotStore?.blockAfterContextChange()
+                        contextStore.clear()
+                        selectionJob = viewModelScope.launch {
+                            runCatching { offlineSnapshotStore?.invalidateAll() }
+                        }
+                        lastChosenContext = null
+                    }
                     mutableState.value = MobileContextUiState.SignedOut
                 } else {
                     currentUserId = user.id
@@ -132,6 +142,7 @@ class MobileContextViewModel @Inject constructor(
     private fun refreshAndApply(onFreshProfile: (SessionUser, Long) -> Unit) {
         val requestGeneration = generation.incrementAndGet()
         selectionJob?.cancel()
+        offlineSnapshotStore?.blockAfterContextChange()
         contextStore.clear()
         mutableState.value = MobileContextUiState.Loading
         selectionJob = viewModelScope.launch {
@@ -154,9 +165,13 @@ class MobileContextViewModel @Inject constructor(
         if (generation.get() != requestGeneration || currentUserId != user.id) return
         val saved = contextStore.read(user.id)
         if (saved != null && user.allows(saved)) {
+            lastChosenContext = user.id to saved
             mutableState.value = MobileContextUiState.Portal(user, saved)
         } else {
-            if (saved != null) contextStore.clear()
+            if (saved != null) {
+                lastChosenContext = user.id to saved
+                contextStore.clear()
+            }
             chooseFromFreshProfile(user, requestGeneration)
         }
     }
@@ -192,7 +207,20 @@ class MobileContextViewModel @Inject constructor(
 
     private fun persistAndOpen(user: SessionUser, context: MobileContext, requestGeneration: Long) {
         if (generation.get() != requestGeneration || currentUserId != user.id || !user.allows(context)) return
+        val selected = user.id to context
+        if (lastChosenContext != null && lastChosenContext != selected) {
+            offlineSnapshotStore?.blockAfterContextChange()
+            selectionJob = viewModelScope.launch {
+                runCatching { offlineSnapshotStore?.invalidateAll() }
+                if (generation.get() != requestGeneration || currentUserId != user.id || !user.allows(context)) return@launch
+                contextStore.write(user.id, context)
+                lastChosenContext = selected
+                mutableState.value = MobileContextUiState.Portal(user, context)
+            }
+            return
+        }
         contextStore.write(user.id, context)
+        lastChosenContext = selected
         mutableState.value = MobileContextUiState.Portal(user, context)
     }
 }

@@ -5,11 +5,13 @@
 -->
 <data-extraction-rules>
     <device-transfer>
+        <exclude domain="database" path="." />
         <exclude domain="sharedpref" path="lumino_secure_session.xml" />
         <exclude domain="sharedpref" path="lumino_pending_revocations.xml" />
         <exclude domain="sharedpref" path="lumino_mobile_context.xml" />
     </device-transfer>
     <cloud-backup>
+        <exclude domain="database" path="." />
         <exclude domain="sharedpref" path="lumino_secure_session.xml" />
         <exclude domain="sharedpref" path="lumino_pending_revocations.xml" />
         <exclude domain="sharedpref" path="lumino_mobile_context.xml" />
