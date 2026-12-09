@@ -101,9 +101,21 @@ sealed interface StudentGradesUiState {
 
 sealed interface StudentAttendanceUiState {
     data object Idle : StudentAttendanceUiState
-    data class Loading(val previousAttendance: StudentAttendance? = null) : StudentAttendanceUiState
-    data class Empty(val attendance: StudentAttendance) : StudentAttendanceUiState
-    data class Success(val attendance: StudentAttendance) : StudentAttendanceUiState
+    data class Loading(
+        val previousAttendance: StudentAttendance? = null,
+        val snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus =
+            com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus(),
+    ) : StudentAttendanceUiState
+    data class Empty(
+        val attendance: StudentAttendance,
+        val snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus =
+            com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus(),
+    ) : StudentAttendanceUiState
+    data class Success(
+        val attendance: StudentAttendance,
+        val snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus =
+            com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus(),
+    ) : StudentAttendanceUiState
     data object Unauthorized : StudentAttendanceUiState
     data object Forbidden : StudentAttendanceUiState
     data object InvalidResponse : StudentAttendanceUiState
@@ -225,20 +237,31 @@ class StudentDashboardViewModel @Inject constructor(
             return
         }
         attendanceJob = viewModelScope.launch {
-            val previousAttendance = when (val current = mutableAttendanceState.value) {
-                is StudentAttendanceUiState.Success -> current.attendance
-                is StudentAttendanceUiState.Empty -> current.attendance
-                is StudentAttendanceUiState.Loading -> current.previousAttendance
+            val currentState = mutableAttendanceState.value
+            val previousAttendance = when (currentState) {
+                is StudentAttendanceUiState.Success -> currentState.attendance
+                is StudentAttendanceUiState.Empty -> currentState.attendance
+                is StudentAttendanceUiState.Loading -> currentState.previousAttendance
                 else -> null
             }
-            mutableAttendanceState.value = StudentAttendanceUiState.Loading(previousAttendance)
+            val previousStatus = when (currentState) {
+                is StudentAttendanceUiState.Success -> currentState.snapshotStatus
+                is StudentAttendanceUiState.Empty -> currentState.snapshotStatus
+                is StudentAttendanceUiState.Loading -> currentState.snapshotStatus
+                else -> com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus()
+            }
+            mutableAttendanceState.value = StudentAttendanceUiState.Loading(previousAttendance, previousStatus)
             try {
                 val coroutineContext = currentCoroutineContext()
-                loadStudentDashboard.loadAttendance(StudentDashboardContext(context.schoolId), filters).fold(
-                    onSuccess = { attendance ->
+                loadStudentDashboard.loadAttendanceSnapshot(StudentDashboardContext(context.schoolId), filters).fold(
+                    onSuccess = { snapshot ->
                         coroutineContext.ensureActive()
-                        mutableAttendanceState.value = if (attendance.items.isEmpty()) StudentAttendanceUiState.Empty(attendance)
-                        else StudentAttendanceUiState.Success(attendance)
+                        val attendance = snapshot.value
+                        mutableAttendanceState.value = if (attendance.items.isEmpty()) {
+                            StudentAttendanceUiState.Empty(attendance, snapshot.status)
+                        } else {
+                            StudentAttendanceUiState.Success(attendance, snapshot.status)
+                        }
                     },
                     onFailure = { failure ->
                         coroutineContext.ensureActive()

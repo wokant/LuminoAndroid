@@ -164,17 +164,18 @@ fun StudentAttendanceScreen(
     when (state) {
         StudentAttendanceUiState.Idle -> LoadingScreen(R.string.student_attendance_loading, modifier)
         is StudentAttendanceUiState.Loading -> state.previousAttendance?.let { attendance ->
-            AttendanceContent(attendance, selectedPeriod, { periodId ->
+            AttendanceContent(attendance, state.snapshotStatus, selectedPeriod, { periodId ->
                 selectedPeriod = periodId
                 onPeriodSelected(periodId)
             }, modifier, isRefreshing = true)
         } ?: LoadingScreen(R.string.student_attendance_loading, modifier)
-        is StudentAttendanceUiState.Success -> AttendanceContent(state.attendance, selectedPeriod, { periodId ->
+        is StudentAttendanceUiState.Success -> AttendanceContent(state.attendance, state.snapshotStatus, selectedPeriod, { periodId ->
             selectedPeriod = periodId
             onPeriodSelected(periodId)
         }, modifier)
         is StudentAttendanceUiState.Empty -> AttendanceEmptyContent(
             attendance = state.attendance,
+            snapshotStatus = state.snapshotStatus,
             selectedPeriod = selectedPeriod,
             onPeriodSelected = { periodId ->
                 selectedPeriod = periodId
@@ -189,6 +190,7 @@ fun StudentAttendanceScreen(
 @Composable
 private fun AttendanceContent(
     attendance: StudentAttendance,
+    snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus,
     selectedPeriod: String?,
     onPeriodSelected: (String?) -> Unit,
     modifier: Modifier,
@@ -199,6 +201,9 @@ private fun AttendanceContent(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (snapshotStatus.offline || snapshotStatus.stale) {
+            item(key = "snapshot-status") { OfflineSnapshotStatusLabel(snapshotStatus) }
+        }
         if (attendance.periods.isNotEmpty()) {
             item(key = "period-filter") {
                 AttendancePeriodFilter(attendance, selectedPeriod, onPeriodSelected)
@@ -232,8 +237,10 @@ private fun AttendanceContent(
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(item.subjectName, style = MaterialTheme.typography.bodyLarge)
-                    Text(stringResource(R.string.student_attendance_teacher, item.teacherName), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    item.note?.takeIf(String::isNotBlank)?.let { Text(stringResource(R.string.student_attendance_note, it), style = MaterialTheme.typography.bodyMedium) }
+                    if (!snapshotStatus.offline && !snapshotStatus.stale) {
+                        Text(stringResource(R.string.student_attendance_teacher, item.teacherName), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        item.note?.takeIf(String::isNotBlank)?.let { Text(stringResource(R.string.student_attendance_note, it), style = MaterialTheme.typography.bodyMedium) }
+                    }
                 }
             }
         }
@@ -243,11 +250,13 @@ private fun AttendanceContent(
 @Composable
 private fun AttendanceEmptyContent(
     attendance: StudentAttendance,
+    snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus,
     selectedPeriod: String?,
     onPeriodSelected: (String?) -> Unit,
     modifier: Modifier
 ) {
     Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OfflineSnapshotStatusLabel(snapshotStatus)
         if (attendance.periods.isNotEmpty()) AttendancePeriodFilter(attendance, selectedPeriod, onPeriodSelected)
         EmptyScreen(
             title = R.string.nav_attendance,

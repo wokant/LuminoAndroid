@@ -19,6 +19,14 @@ import com.wokant.luminostudy.studentdashboard.data.OfflineAcademicContextResolv
 import com.wokant.luminostudy.studentdashboard.data.DisabledOfflineAcademicContextResolver
 import com.wokant.luminostudy.studentdashboard.data.remote.StudentDashboardApi
 import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAcademicYearNameDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAcademicContextClassroomDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAcademicContextEnrollmentDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAttendanceItemDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAttendanceResponseDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAttendanceSummaryDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAttendanceTeachingAssignmentDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentGradeAcademicPeriodDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentSubjectDto
 import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentScheduleClassroomDto
 import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentScheduleDto
 import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentScheduleSubjectDto
@@ -334,6 +342,58 @@ class OfflinePersistenceInstrumentedTest {
             (repository.loadScheduleSnapshot(requestContext).exceptionOrNull() as com.wokant.luminostudy.studentdashboard.data.StudentDashboardException).failure,
         )
         assertNull(store.read(partition))
+    }
+
+    @Test
+    fun attendanceRepositoryPersistsAllowlistAndUsesCacheOnlyForTransientFailures() = runBlocking {
+        val requestContext = StudentDashboardContext(context.institutionId)
+        val attendancePartition = OfflinePartition(context, OfflineModule.ATTENDANCE)
+        acceptGrant(context, OfflineModule.ATTENDANCE)
+        store.activateAfterVerifiedContext(attendancePartition)
+        val api = AcademicApiFixture().apply { attendanceBody = attendanceDto() }
+        val repository = StudentDashboardRemoteRepository(api, store, OfflineAcademicContextResolver { context })
+
+        val online = repository.loadAttendanceSnapshot(
+            requestContext,
+            com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters(),
+        ).getOrThrow()
+        assertFalse(online.status.offline)
+        assertEquals("ABSENT", online.value.items.single().status)
+        assertEquals(1, database.envelopes().all().size)
+        val atRest = database.envelopes().all().single().ciphertext.toString(Charsets.ISO_8859_1)
+        assertFalse(atRest.contains("ATTENDANCE_PRIVATE_NOTE_CANARY"))
+        assertFalse(atRest.contains("ATTENDANCE_PRIVATE_TEACHER_CANARY"))
+        assertFalse(atRest.contains("Synthetic Mathematics"))
+
+        api.offline = true
+        val cached = repository.loadAttendanceSnapshot(
+            requestContext,
+            com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters(),
+        ).getOrThrow()
+        assertTrue(cached.status.offline)
+        assertEquals("2026-03-02", cached.value.items.single().attendanceDate)
+        assertNull(cached.value.items.single().note)
+        assertEquals("", cached.value.items.single().teacherName)
+
+        api.offline = false
+        api.attendanceCode = 503
+        val staleOnServiceFailure = repository.loadAttendanceSnapshot(
+            requestContext,
+            com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters(),
+        ).getOrThrow()
+        assertTrue(staleOnServiceFailure.status.offline)
+        assertEquals("ABSENT", staleOnServiceFailure.value.items.single().status)
+
+        api.attendanceCode = 401
+        val unauthorized = repository.loadAttendanceSnapshot(
+            requestContext,
+            com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters(),
+        )
+        assertEquals(
+            com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Unauthorized,
+            (unauthorized.exceptionOrNull() as com.wokant.luminostudy.studentdashboard.data.StudentDashboardException).failure,
+        )
+        assertNull(store.read(attendancePartition))
     }
 
     @Test
@@ -713,14 +773,40 @@ class OfflinePersistenceInstrumentedTest {
         ),
     )
 
+    private fun attendanceDto() = ApiStudentAttendanceResponseDto(
+        enrollment = ApiStudentAcademicContextEnrollmentDto(
+            id = "123e4567-e89b-42d3-a456-426614174110",
+            academicYear = ApiStudentAcademicYearNameDto("123e4567-e89b-42d3-a456-426614174104", "2026"),
+            classroom = ApiStudentAcademicContextClassroomDto("123e4567-e89b-42d3-a456-426614174103", "Synthetic Classroom", "9"),
+        ),
+        academicYear = ApiStudentAcademicYearNameDto("123e4567-e89b-42d3-a456-426614174104", "2026"),
+        periods = listOf(ApiStudentGradeAcademicPeriodDto(
+            "123e4567-e89b-42d3-a456-426614174111", "P1", "2026-01-01", "2026-06-30", false,
+        )),
+        items = listOf(ApiStudentAttendanceItemDto(
+            id = "123e4567-e89b-42d3-a456-426614174112",
+            attendanceDate = "2026-03-02T08:00:00Z",
+            status = "ABSENT",
+            note = "ATTENDANCE_PRIVATE_NOTE_CANARY",
+            teachingAssignment = ApiStudentAttendanceTeachingAssignmentDto(
+                id = "123e4567-e89b-42d3-a456-426614174106",
+                subject = ApiStudentSubjectDto("123e4567-e89b-42d3-a456-426614174107", "Synthetic Mathematics", "MAT-9"),
+                teacher = ApiStudentTeacherDto(ApiStudentTeacherUserDto("ATTENDANCE_PRIVATE_TEACHER_CANARY", "")),
+            ),
+        )),
+        summary = ApiStudentAttendanceSummaryDto(100.0, 94.0, 3.0, 2.0, 1.0, 98.0),
+    )
+
     private class AcademicApiFixture : StudentDashboardApi {
         var offline = false
         var subjectRequests = 0
         var otherRequests = 0
         var subjectsCode = 200
         var scheduleCode = 200
+        var attendanceCode = 200
         var subjectsBody: List<ApiStudentSubjectResponseDto> = emptyList()
         var scheduleBody: List<ApiStudentScheduleDto> = emptyList()
+        var attendanceBody: ApiStudentAttendanceResponseDto? = null
 
         override suspend fun subjects(schoolId: String, academicYearId: String?): Response<List<ApiStudentSubjectResponseDto>> {
             subjectRequests += 1
@@ -730,7 +816,10 @@ class OfflinePersistenceInstrumentedTest {
         override suspend fun dashboard(schoolId: String, academicYearId: String?): Nothing { otherRequests += 1; error("Unexpected dashboard request") }
         override suspend fun subjectDetail(schoolId: String, assignmentId: String): Nothing { otherRequests += 1; error("Unexpected subject detail request") }
         override suspend fun grades(schoolId: String, academicYearId: String?, academicPeriodId: String?): Nothing { otherRequests += 1; error("Unexpected grades request") }
-        override suspend fun attendance(schoolId: String, academicYearId: String?, from: String?, to: String?, academicPeriodId: String?, subjectId: String?, status: String?): Nothing { otherRequests += 1; error("Unexpected attendance request") }
+        override suspend fun attendance(schoolId: String, academicYearId: String?, from: String?, to: String?, academicPeriodId: String?, subjectId: String?, status: String?): Response<ApiStudentAttendanceResponseDto> {
+            otherRequests += 1
+            return respond(requireNotNull(attendanceBody), attendanceCode)
+        }
 
         private fun <T> respond(body: T, code: Int = 200): Response<T> {
             if (offline) throw IOException("Synthetic transport offline")
