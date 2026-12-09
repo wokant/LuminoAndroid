@@ -45,13 +45,13 @@ fun StudentScheduleScreen(
     when (state) {
         StudentScheduleUiState.Idle, StudentScheduleUiState.Loading -> ScheduleLoading(modifier)
         StudentScheduleUiState.Empty -> ScheduleMessage(R.string.dashboard_no_schedule, modifier)
-        is StudentScheduleUiState.Success -> ScheduleContent(state.entries, modifier)
+        is StudentScheduleUiState.Success -> ScheduleContent(state.entries, state.snapshotStatus, modifier)
         else -> ScheduleFailure(state, onRetry, modifier)
     }
 }
 
 @Composable
-private fun ScheduleContent(entries: List<DashboardScheduleItem>, modifier: Modifier) {
+private fun ScheduleContent(entries: List<DashboardScheduleItem>, snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus, modifier: Modifier) {
     val locale = StudentDashboardFormatting.localeFor(LocalConfiguration.current.locales[0] ?: Locale.getDefault())
     var selectedDay by rememberSaveable { mutableIntStateOf(LocalDate.now().dayOfWeek.value) }
     val dailyEntries = entries.filter { it.dayOfWeek == selectedDay }
@@ -62,6 +62,9 @@ private fun ScheduleContent(entries: List<DashboardScheduleItem>, modifier: Modi
         modifier = modifier.fillMaxSize().testTag("student-schedule-content"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (snapshotStatus.offline || snapshotStatus.stale) {
+            item { OfflineSnapshotStatusLabel(snapshotStatus, Modifier.padding(horizontal = 8.dp)) }
+        }
         item {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
@@ -114,8 +117,8 @@ private fun ScheduleEntryCard(entry: DashboardScheduleItem, locale: Locale, inde
                 style = MaterialTheme.typography.labelLarge
             )
             Text(entry.subject, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-            Text(entry.classroom, style = MaterialTheme.typography.bodyMedium)
-            Text(stringResource(R.string.schedule_teacher, entry.teacherName), style = MaterialTheme.typography.bodyMedium)
+            if (entry.classroom.isNotEmpty()) Text(entry.classroom, style = MaterialTheme.typography.bodyMedium)
+            if (entry.teacherName.isNotEmpty()) Text(stringResource(R.string.schedule_teacher, entry.teacherName), style = MaterialTheme.typography.bodyMedium)
             entry.room?.takeIf(String::isNotBlank)?.let {
                 Text(stringResource(R.string.dashboard_room, it), style = MaterialTheme.typography.bodySmall)
             }

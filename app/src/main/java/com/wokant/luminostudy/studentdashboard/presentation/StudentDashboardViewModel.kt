@@ -13,6 +13,7 @@ import com.wokant.luminostudy.studentdashboard.domain.StudentAttendance
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters
 import com.wokant.luminostudy.studentdashboard.domain.DashboardSubject
 import com.wokant.luminostudy.studentdashboard.domain.StudentSubjectDetail
+import com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -52,7 +53,10 @@ sealed interface StudentSubjectsUiState {
     data object Idle : StudentSubjectsUiState
     data object Loading : StudentSubjectsUiState
     data object Empty : StudentSubjectsUiState
-    data class Success(val subjects: List<DashboardSubject>) : StudentSubjectsUiState
+    data class Success(
+        val subjects: List<DashboardSubject>,
+        val snapshotStatus: AcademicSnapshotStatus = AcademicSnapshotStatus(),
+    ) : StudentSubjectsUiState
     data object Unauthorized : StudentSubjectsUiState
     data object Forbidden : StudentSubjectsUiState
     data object InvalidResponse : StudentSubjectsUiState
@@ -64,7 +68,10 @@ sealed interface StudentScheduleUiState {
     data object Idle : StudentScheduleUiState
     data object Loading : StudentScheduleUiState
     data object Empty : StudentScheduleUiState
-    data class Success(val entries: List<com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem>) : StudentScheduleUiState
+    data class Success(
+        val entries: List<com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem>,
+        val snapshotStatus: AcademicSnapshotStatus = AcademicSnapshotStatus(),
+    ) : StudentScheduleUiState
     data object Unauthorized : StudentScheduleUiState
     data object Forbidden : StudentScheduleUiState
     data object InvalidResponse : StudentScheduleUiState
@@ -252,11 +259,12 @@ class StudentDashboardViewModel @Inject constructor(
             mutableSubjectsState.value = StudentSubjectsUiState.Loading
             try {
                 val coroutineContext = currentCoroutineContext()
-                loadStudentDashboard.loadSubjects(StudentDashboardContext(context.schoolId)).fold(
-                    onSuccess = { subjects ->
+                loadStudentDashboard.loadSubjectsSnapshot(StudentDashboardContext(context.schoolId)).fold(
+                    onSuccess = { snapshot ->
                         coroutineContext.ensureActive()
+                        val subjects = snapshot.value
                         mutableSubjectsState.value = if (subjects.isEmpty()) StudentSubjectsUiState.Empty
-                        else StudentSubjectsUiState.Success(subjects)
+                        else StudentSubjectsUiState.Success(subjects, snapshot.status)
                     },
                     onFailure = { failure ->
                         coroutineContext.ensureActive()
@@ -283,11 +291,12 @@ class StudentDashboardViewModel @Inject constructor(
             mutableScheduleState.value = StudentScheduleUiState.Loading
             try {
                 val coroutineContext = currentCoroutineContext()
-                loadStudentDashboard.loadSchedule(StudentDashboardContext(context.schoolId)).fold(
-                    onSuccess = { entries ->
+                loadStudentDashboard.loadScheduleSnapshot(StudentDashboardContext(context.schoolId)).fold(
+                    onSuccess = { snapshot ->
                         coroutineContext.ensureActive()
+                        val entries = snapshot.value
                         mutableScheduleState.value = if (entries.isEmpty()) StudentScheduleUiState.Empty
-                        else StudentScheduleUiState.Success(entries)
+                        else StudentScheduleUiState.Success(entries, snapshot.status)
                     },
                     onFailure = { failure ->
                         coroutineContext.ensureActive()

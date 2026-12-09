@@ -6,6 +6,28 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.wokant.luminostudy.R
+import com.wokant.luminostudy.auth.data.remote.AuthApi
+import com.wokant.luminostudy.auth.data.remote.LoginRequestDto
+import com.wokant.luminostudy.auth.data.remote.MobileLoginResponseDto
+import com.wokant.luminostudy.auth.data.remote.RefreshRequestDto
+import com.wokant.luminostudy.auth.data.remote.RefreshResponseDto
+import com.wokant.luminostudy.auth.data.security.RefreshTokenStore
+import com.wokant.luminostudy.auth.data.security.SessionTokenManager
+import com.wokant.luminostudy.network.SessionAuthenticator
+import com.wokant.luminostudy.studentdashboard.data.StudentDashboardRemoteRepository
+import com.wokant.luminostudy.studentdashboard.data.OfflineAcademicContextResolver
+import com.wokant.luminostudy.studentdashboard.data.DisabledOfflineAcademicContextResolver
+import com.wokant.luminostudy.studentdashboard.data.remote.StudentDashboardApi
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAcademicYearNameDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentScheduleClassroomDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentScheduleDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentScheduleSubjectDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentScheduleTeachingAssignmentDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentSubjectClassroomDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentSubjectResponseDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentTeacherDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentTeacherUserDto
+import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -33,6 +55,15 @@ import java.security.spec.ECGenParameterSpec
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.UUID
+import java.io.IOException
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response as OkHttpResponse
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Timeout
+import retrofit2.Call
+import retrofit2.Callback
+import retrofit2.Response
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
@@ -92,6 +123,234 @@ class OfflinePersistenceInstrumentedTest {
     }
 
     @Test
+    fun storedStudentGrantCanBeRecoveredAfterStoreRecreationAndFailsClosedWhenMissingOrExpired() = runBlocking {
+        val modules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val signed = grantSigner.issueForModules(context, modules, time.wallClockMillis() / 1000)
+        store.acceptAndStoreIssuedGrant(
+            compactJws = signed,
+            trustedJwks = jwks,
+            expectedUserId = context.userId,
+            expectedInstitutionId = context.institutionId,
+            expectedRole = context.role,
+            expectedDeviceThumbprint = context.deviceThumbprint,
+            expectedModules = modules,
+        )
+
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(OfflineTrustedJwksSource {
+            TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        }))
+        val restored = reopened.restoreSingleStoredGrant()
+        assertEquals(context, restored?.context)
+        assertTrue(reopened.activateFromStoredGrant(OfflinePartition(context, OfflineModule.SUBJECTS)))
+
+        reopened.invalidateAll()
+        assertNull(reopened.restoreSingleStoredGrant())
+        val denyMarker = database.grants().all().single()
+        assertEquals("lumino-offline-authorization-blocked-v1", denyMarker.opaqueContextKey)
+        assertTrue(denyMarker.keyAlias.isEmpty())
+        assertTrue(denyMarker.nonce.isEmpty())
+        assertTrue(denyMarker.ciphertext.isEmpty())
+
+        store.acceptAndStoreIssuedGrant(
+            compactJws = grantSigner.issueForModules(context, modules, time.wallClockMillis() / 1000),
+            trustedJwks = jwks,
+            expectedUserId = context.userId,
+            expectedInstitutionId = context.institutionId,
+            expectedRole = context.role,
+            expectedDeviceThumbprint = context.deviceThumbprint,
+            expectedModules = modules,
+        )
+        time.advance(8 * 60 * 60 * 1000L)
+        assertNull(store.restoreSingleStoredGrant())
+    }
+
+    @Test
+    fun authenticatorPersistsDenyMarkerBeforeTransientRefreshCanReturn() = runBlocking {
+        val modules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        store.acceptAndStoreIssuedGrant(
+            compactJws = grantSigner.issueForModules(context, modules, time.wallClockMillis() / 1000),
+            trustedJwks = jwks,
+            expectedUserId = context.userId,
+            expectedInstitutionId = context.institutionId,
+            expectedRole = context.role,
+            expectedDeviceThumbprint = context.deviceThumbprint,
+            expectedModules = modules,
+        )
+        val partition = OfflinePartition(context, OfflineModule.SUBJECTS)
+        store.activateAfterVerifiedContext(partition)
+        store.save(partition, "SYNTHETIC_AUTHORIZED_SUBJECTS".toByteArray(), time.wallClockMillis())
+
+        val tokenManager = SessionTokenManager(
+            RefreshTokenStoreFixture("synthetic-refresh"),
+            RefreshUnavailableAuthApi(),
+        )
+        tokenManager.install("synthetic-access", "synthetic-refresh")
+        val request = Request.Builder()
+            .url("https://lumino.invalid/api/v1/student-portal/subjects")
+            .header("Authorization", "Bearer synthetic-access")
+            .build()
+        val response = OkHttpResponse.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(401)
+            .message("Unauthorized")
+            .body("synthetic unauthorized".toResponseBody())
+            .build()
+
+        assertThrows(com.wokant.luminostudy.network.SessionRefreshUnavailableException::class.java) {
+            SessionAuthenticator(tokenManager, store).authenticate(null, response)
+        }
+
+        val marker = database.grants().find("lumino-offline-authorization-blocked-v1")
+        assertNotNull(marker)
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(OfflineTrustedJwksSource {
+            TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        }))
+        assertNull(reopened.restoreSingleStoredGrant())
+        assertFalse(reopened.activateFromStoredGrant(partition))
+    }
+
+    @Test
+    fun forbiddenInvalidationFailurePropagatesAndLeavesDurableDenyMarker() = runBlocking {
+        acceptGrant(context, OfflineModule.SUBJECTS)
+        val partition = OfflinePartition(context, OfflineModule.SUBJECTS)
+        store.activateAfterVerifiedContext(partition)
+        store.save(partition, "SYNTHETIC_FORBIDDEN_SUBJECTS".toByteArray(), time.wallClockMillis())
+        provider.failRecordKeyDeletion = true
+
+        assertThrows(OfflinePersistenceUnavailableException::class.java) {
+            runBlocking { store.invalidateForbidden(partition) }
+        }
+        provider.failRecordKeyDeletion = false
+
+        assertNotNull(database.grants().find("lumino-offline-authorization-blocked-v1"))
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(OfflineTrustedJwksSource {
+            TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        }))
+        assertNull(reopened.restoreSingleStoredGrant())
+        assertFalse(reopened.activateFromStoredGrant(partition))
+    }
+
+    @Test
+    fun subjectsRepositoryReadsEncryptedAllowlistOnlyAfterTypedTransportFailure() = runBlocking {
+        val requestContext = StudentDashboardContext(context.institutionId)
+        val partition = OfflinePartition(context, OfflineModule.SUBJECTS)
+        val grant = acceptGrant(context, OfflineModule.SUBJECTS)
+        store.activateAfterVerifiedContext(partition)
+        val api = AcademicApiFixture().apply { subjectsBody = listOf(subjectDto()) }
+        val repository = StudentDashboardRemoteRepository(api, store, OfflineAcademicContextResolver { context })
+
+        val online = repository.loadSubjectsSnapshot(requestContext).getOrThrow()
+        assertFalse(online.status.offline)
+        assertEquals("Synthetic Mathematics", online.value.single().name)
+        assertEquals(1, database.envelopes().all().size)
+        val atRest = database.envelopes().all().single().ciphertext.toString(Charsets.ISO_8859_1)
+        assertFalse(atRest.contains("Synthetic Mathematics"))
+        assertFalse(atRest.contains("Synthetic Private Teacher"))
+
+        api.offline = true
+        val cached = repository.loadSubjectsSnapshot(requestContext).getOrThrow()
+        assertTrue(cached.status.offline)
+        assertFalse(cached.status.stale)
+        assertEquals("Synthetic Mathematics", cached.value.single().name)
+        assertEquals("Synthetic Classroom", cached.value.single().classroom)
+        assertEquals("", cached.value.single().teacherName)
+        assertTrue(grant.verified.authorizes(partition, time.elapsedRealtimeMillis(), time.bootCount()))
+
+        api.offline = false
+        api.subjectsCode = 503
+        val staleOnServiceFailure = repository.loadSubjectsSnapshot(requestContext).getOrThrow()
+        assertTrue(staleOnServiceFailure.status.offline)
+        assertEquals("Synthetic Mathematics", staleOnServiceFailure.value.single().name)
+
+        api.subjectsCode = 429
+        val staleOnRateLimit = repository.loadSubjectsSnapshot(requestContext).getOrThrow()
+        assertTrue(staleOnRateLimit.status.offline)
+        assertEquals("Synthetic Mathematics", staleOnRateLimit.value.single().name)
+    }
+
+    @Test
+    fun offlineOnlyRepositoryDoesNotCallBackendAndReadsOnlyTheAuthorizedSnapshot() = runBlocking {
+        val requestContext = StudentDashboardContext(context.institutionId)
+        val partition = OfflinePartition(context, OfflineModule.SUBJECTS)
+        acceptGrant(context, OfflineModule.SUBJECTS)
+        store.activateAfterVerifiedContext(partition)
+        val api = AcademicApiFixture().apply { subjectsBody = listOf(subjectDto()) }
+        val resolver = object : OfflineAcademicContextResolver {
+            override suspend fun currentFor(request: StudentDashboardContext) = context
+            override suspend fun isOfflineOnly(request: StudentDashboardContext) = true
+        }
+        val repository = StudentDashboardRemoteRepository(api, store, resolver)
+        val result = repository.loadSubjectsSnapshot(requestContext).getOrThrow()
+
+        assertTrue(result.status.offline)
+        assertEquals("Synthetic Mathematics", result.value.single().name)
+        assertEquals(0, api.subjectRequests)
+        assertTrue(repository.loadGrades(requestContext, null).isFailure)
+        assertTrue(repository.loadAttendance(requestContext, com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters()).isFailure)
+        assertTrue(repository.load(requestContext).isFailure)
+        assertEquals(0, api.otherRequests)
+    }
+
+    @Test
+    fun scheduleRepositoryPersistsOnlyStrictCivilAllowlistAndRejects401Fallback() = runBlocking {
+        val requestContext = StudentDashboardContext(context.institutionId)
+        val partition = OfflinePartition(context, OfflineModule.SCHEDULE)
+        acceptGrant(context, OfflineModule.SCHEDULE)
+        store.activateAfterVerifiedContext(partition)
+        val api = AcademicApiFixture().apply { scheduleBody = listOf(scheduleDto()) }
+        val repository = StudentDashboardRemoteRepository(api, store, OfflineAcademicContextResolver { context })
+
+        val online = repository.loadScheduleSnapshot(requestContext).getOrThrow()
+        assertEquals("1970-01-01T08:00:00.000Z", online.value.single().startsAt)
+        api.offline = true
+        val cached = repository.loadScheduleSnapshot(requestContext).getOrThrow()
+        assertTrue(cached.status.offline)
+        assertEquals("08:00:00", cached.value.single().startsAt)
+        assertEquals("09:00:00", cached.value.single().endsAt)
+        assertEquals("", cached.value.single().teacherName)
+        assertEquals("Synthetic Private Room", cached.value.single().room)
+
+        api.offline = false
+        api.scheduleCode = 503
+        val staleOnServiceFailure = repository.loadScheduleSnapshot(requestContext).getOrThrow()
+        assertTrue(staleOnServiceFailure.status.offline)
+        assertEquals("Synthetic Private Room", staleOnServiceFailure.value.single().room)
+
+        api.scheduleCode = 429
+        val staleOnRateLimit = repository.loadScheduleSnapshot(requestContext).getOrThrow()
+        assertTrue(staleOnRateLimit.status.offline)
+        assertEquals("Synthetic Private Room", staleOnRateLimit.value.single().room)
+
+        store.invalidateAll()
+        acceptGrant(context, OfflineModule.SCHEDULE)
+        store.activateAfterVerifiedContext(partition)
+        api.offline = false
+        api.scheduleCode = 401
+        assertEquals(
+            com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Unauthorized,
+            (repository.loadScheduleSnapshot(requestContext).exceptionOrNull() as com.wokant.luminostudy.studentdashboard.data.StudentDashboardException).failure,
+        )
+        assertNull(store.read(partition))
+    }
+
+    @Test
+    fun productionDisabledContextResolverLeavesOnlineBehaviorAndPersistenceOff() = runBlocking {
+        val requestContext = StudentDashboardContext(context.institutionId)
+        val api = AcademicApiFixture().apply { subjectsBody = listOf(subjectDto()) }
+        val repository = StudentDashboardRemoteRepository(api, store, DisabledOfflineAcademicContextResolver())
+        assertTrue(repository.loadSubjectsSnapshot(requestContext).isSuccess)
+        assertTrue(database.envelopes().all().isEmpty())
+        api.offline = true
+        assertEquals(
+            com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.NetworkUnavailable,
+            (repository.loadSubjectsSnapshot(requestContext).exceptionOrNull() as com.wokant.luminostudy.studentdashboard.data.StudentDashboardException).failure,
+        )
+    }
+
+    @Test
     fun verifiedGrantCannotBePubliclyConstructedOrCopied() {
         assertFalse(VerifiedOfflineGrant::class.java.methods.any { it.name == "copy" })
         assertFalse(OfflineSnapshotStore::class.java.methods.any { method ->
@@ -141,7 +400,10 @@ class OfflinePersistenceInstrumentedTest {
         store.invalidateForbidden(partition)
         assertNull(store.read(partition))
         assertTrue(database.envelopes().all().isEmpty())
-        assertTrue(database.grants().all().isEmpty())
+        assertEquals(
+            "lumino-offline-authorization-blocked-v1",
+            database.grants().all().single().opaqueContextKey,
+        )
     }
 
     @Test
@@ -159,7 +421,9 @@ class OfflinePersistenceInstrumentedTest {
         store.invalidateAll()
         assertFalse(provider.containsKey(previousAlias))
         assertTrue(database.envelopes().all().isEmpty())
-        assertTrue(database.grants().all().isEmpty())
+        val denyMarker = database.grants().all().single()
+        assertEquals("lumino-offline-authorization-blocked-v1", denyMarker.opaqueContextKey)
+        assertNull(store.restoreSingleStoredGrant())
         assertNull(store.restoreStoredGrant(context))
     }
 
@@ -424,6 +688,56 @@ class OfflinePersistenceInstrumentedTest {
         contextRevision = b64(ByteArray(32) { 0x5c }),
     )
 
+    private fun subjectDto() = ApiStudentSubjectResponseDto(
+        id = "123e4567-e89b-42d3-a456-426614174101",
+        name = "Synthetic Mathematics",
+        code = "MAT-9",
+        assignmentId = "123e4567-e89b-42d3-a456-426614174102",
+        classroom = ApiStudentSubjectClassroomDto("123e4567-e89b-42d3-a456-426614174103", "Synthetic Classroom", "9"),
+        classroomId = "123e4567-e89b-42d3-a456-426614174103",
+        teacher = ApiStudentTeacherUserDto("Synthetic", "Private Teacher"),
+        academicYear = ApiStudentAcademicYearNameDto("123e4567-e89b-42d3-a456-426614174104", "2026"),
+    )
+
+    private fun scheduleDto() = ApiStudentScheduleDto(
+        id = "123e4567-e89b-42d3-a456-426614174105",
+        dayOfWeek = 1.0,
+        startsAt = "1970-01-01T08:00:00.000Z",
+        endsAt = "1970-01-01T09:00:00.000Z",
+        room = "Synthetic Private Room",
+        classroom = ApiStudentScheduleClassroomDto("123e4567-e89b-42d3-a456-426614174103", "Synthetic Classroom"),
+        teachingAssignment = ApiStudentScheduleTeachingAssignmentDto(
+            id = "123e4567-e89b-42d3-a456-426614174106",
+            subject = ApiStudentScheduleSubjectDto("123e4567-e89b-42d3-a456-426614174107", "Synthetic Mathematics"),
+            teacher = ApiStudentTeacherDto(ApiStudentTeacherUserDto("Synthetic", "Private Teacher")),
+        ),
+    )
+
+    private class AcademicApiFixture : StudentDashboardApi {
+        var offline = false
+        var subjectRequests = 0
+        var otherRequests = 0
+        var subjectsCode = 200
+        var scheduleCode = 200
+        var subjectsBody: List<ApiStudentSubjectResponseDto> = emptyList()
+        var scheduleBody: List<ApiStudentScheduleDto> = emptyList()
+
+        override suspend fun subjects(schoolId: String, academicYearId: String?): Response<List<ApiStudentSubjectResponseDto>> {
+            subjectRequests += 1
+            return respond(subjectsBody, subjectsCode)
+        }
+        override suspend fun schedule(schoolId: String, academicYearId: String?) = respond(scheduleBody, scheduleCode)
+        override suspend fun dashboard(schoolId: String, academicYearId: String?): Nothing { otherRequests += 1; error("Unexpected dashboard request") }
+        override suspend fun subjectDetail(schoolId: String, assignmentId: String): Nothing { otherRequests += 1; error("Unexpected subject detail request") }
+        override suspend fun grades(schoolId: String, academicYearId: String?, academicPeriodId: String?): Nothing { otherRequests += 1; error("Unexpected grades request") }
+        override suspend fun attendance(schoolId: String, academicYearId: String?, from: String?, to: String?, academicPeriodId: String?, subjectId: String?, status: String?): Nothing { otherRequests += 1; error("Unexpected attendance request") }
+
+        private fun <T> respond(body: T, code: Int = 200): Response<T> {
+            if (offline) throw IOException("Synthetic transport offline")
+            return if (code in 200..299) Response.success(body) else Response.error(code, okhttp3.ResponseBody.create(null, ByteArray(0)))
+        }
+    }
+
     private class MutableOfflineTime : OfflineTimeSource {
         var wall = 1_800_000_000_000L
         var elapsed = 20_000L
@@ -437,6 +751,7 @@ class OfflinePersistenceInstrumentedTest {
     private class TestCryptoKeyProvider : OfflineCryptoKeyProvider {
         private val aesKeys = mutableMapOf<String, ByteArray>()
         private val indexKey = ByteArray(32) { 0x61 }
+        var failRecordKeyDeletion = false
         fun loseKeyForTest(alias: String) { aesKeys.remove(alias) }
         override fun encryptNewRecord(plainText: ByteArray, aad: ByteArray): Pair<String, OfflineCiphertext> {
             val alias = "test-${UUID.randomUUID()}"
@@ -459,9 +774,48 @@ class OfflinePersistenceInstrumentedTest {
             mac.init(SecretKeySpec(indexKey, "HmacSHA256"))
             return b64(mac.doFinal(canonicalPartition))
         }
-        override fun deleteRecordKey(alias: String) { aesKeys.remove(alias) }
+        override fun deleteRecordKey(alias: String) {
+            if (failRecordKeyDeletion) throw OfflinePersistenceUnavailableException()
+            aesKeys.remove(alias)
+        }
         override fun deleteAllOfflineKeys() { aesKeys.clear() }
         fun containsKey(alias: String) = aesKeys.containsKey(alias)
+    }
+
+    private class RefreshTokenStoreFixture(private var value: String?) : RefreshTokenStore {
+        override fun read(): String? = value
+        override fun write(refreshToken: String) { value = refreshToken }
+        override fun clear() { value = null }
+    }
+
+    private class RefreshUnavailableAuthApi : AuthApi {
+        override suspend fun mobileLogin(request: LoginRequestDto): Response<MobileLoginResponseDto> =
+            error("Unexpected synthetic login")
+
+        override fun refresh(request: RefreshRequestDto): Call<RefreshResponseDto> = RefreshUnavailableCall()
+
+        override suspend fun refreshSuspend(request: RefreshRequestDto): Response<RefreshResponseDto> =
+            error("Unexpected synthetic suspend refresh")
+
+        override suspend fun logout(authorization: String, request: RefreshRequestDto): Response<Unit> =
+            error("Unexpected synthetic logout")
+
+        override suspend fun mobileLogout(request: RefreshRequestDto): Response<Unit> =
+            error("Unexpected synthetic mobile logout")
+
+        override suspend fun logoutAll(authorization: String): Response<Unit> =
+            error("Unexpected synthetic logout-all")
+    }
+
+    private class RefreshUnavailableCall : Call<RefreshResponseDto> {
+        override fun execute(): Response<RefreshResponseDto> = throw IOException("Synthetic refresh unavailable")
+        override fun enqueue(callback: Callback<RefreshResponseDto>) = error("Unexpected async refresh")
+        override fun isExecuted() = false
+        override fun cancel() = Unit
+        override fun isCanceled() = false
+        override fun clone(): Call<RefreshResponseDto> = RefreshUnavailableCall()
+        override fun request(): Request = Request.Builder().url("https://lumino.invalid/api/v1/auth/refresh").build()
+        override fun timeout(): Timeout = Timeout.NONE
     }
 
     private class TestGrantSigner {
@@ -480,8 +834,17 @@ class OfflinePersistenceInstrumentedTest {
             iat: Long,
             durationSeconds: Long = 8 * 60 * 60,
         ): String {
+            return issueForModules(context, setOf(module), iat, durationSeconds)
+        }
+
+        fun issueForModules(
+            context: OfflineContext,
+            modules: Set<OfflineModule>,
+            iat: Long,
+            durationSeconds: Long = 8 * 60 * 60,
+        ): String {
             val header = b64("{\"alg\":\"ES256\",\"kid\":\"$kid\",\"typ\":\"lumino-offline-grant+jwt\"}".toByteArray())
-            val moduleJson = "{\"module\":\"${module.wireValue}\",\"methods\":[\"GET\"],\"filters\":{}}"
+            val moduleJson = modules.joinToString(",") { module -> "{\"module\":\"${module.wireValue}\",\"methods\":[\"GET\"],\"filters\":{}}" }
             val payload = """{"iss":"lumino-backend","aud":"lumino-mobile-offline","v":1,"jti":"${UUID.randomUUID()}","iat":$iat,"nbf":$iat,"exp":${iat + durationSeconds},"sub":"${context.userId}","sid":"${context.sessionId}","cnf":{"jkt":"${context.deviceThumbprint}"},"schoolId":"${context.institutionId}","role":"STUDENT","studentId":"${context.studentId}","authVersion":${context.authVersion},"contextRevision":"${context.contextRevision}","modules":[$moduleJson],"scope":"READ_ONLY_LOCAL"}"""
             val encodedPayload = b64(payload.toByteArray())
             val input = "$header.$encodedPayload"

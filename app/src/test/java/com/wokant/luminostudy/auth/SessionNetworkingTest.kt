@@ -12,6 +12,8 @@ import com.wokant.luminostudy.auth.domain.model.MobileContext
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
+import com.wokant.luminostudy.offline.OfflineContext
+import com.wokant.luminostudy.offline.OfflineGrantCoordinator
 import com.wokant.luminostudy.studentdashboard.data.StudentDashboardRemoteRepository
 import com.wokant.luminostudy.studentdashboard.data.remote.StudentDashboardApi
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
@@ -210,6 +212,45 @@ class SessionNetworkingTest {
         assertEquals("stored-refresh", store.read())
         assertNull(tokenManager.currentAccessToken())
         assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun validOfflineGrantRestoresMinimalReadOnlySessionWithoutRefreshToken() = runBlocking {
+        val context = syntheticOfflineContext()
+        val contextStore = InMemoryMobileContextStore().apply {
+            write(context.userId, MobileContext(context.institutionId, MobileRole.STUDENT))
+        }
+        val coordinator = TestOfflineGrantCoordinator(context)
+        val repository = repository(contextStore, coordinator)
+
+        val restored = repository.restoreSession()
+
+        assertNotNull(restored)
+        assertEquals(context.userId, restored?.id)
+        assertTrue(restored?.offlineOnly == true)
+        assertEquals("", restored?.email)
+        assertEquals(setOf(MobileRole.STUDENT), restored?.roles)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun offlineSessionBecomesOnlineOnlyAfterRefreshAndProfileContextValidation() = runBlocking {
+        val context = syntheticOfflineContext()
+        val contextStore = InMemoryMobileContextStore().apply {
+            write(context.userId, MobileContext(context.institutionId, MobileRole.STUDENT))
+        }
+        val repository = repository(contextStore, TestOfflineGrantCoordinator(context))
+        assertTrue(repository.restoreSession()?.offlineOnly == true)
+
+        store.write("offline-session-refresh")
+        server.enqueue(refreshResponse("online-access", "rotated-refresh"))
+        server.enqueue(profileResponse(context.userId, "synthetic@example.test", context.institutionId))
+        val online = repository.refreshProfile()
+
+        assertFalse(online.offlineOnly)
+        assertEquals(context.userId, online.id)
+        assertEquals("/api/v1/auth/refresh", server.takeRequest().path)
+        assertEquals("/api/v1/auth/me", server.takeRequest().path)
     }
 
     @Test
@@ -851,8 +892,30 @@ class SessionNetworkingTest {
         assertTrue(timeout.original is IOException)
     }
 
-    private fun repository(contextStore: MobileContextStore? = null): AuthRepositoryImpl =
-        AuthRepositoryImpl(authApi, sessionApi(), tokenManager, logoutRevoker, json, contextStore)
+    private fun repository(
+        contextStore: MobileContextStore? = null,
+        offlineGrantCoordinator: OfflineGrantCoordinator? = null,
+    ): AuthRepositoryImpl = AuthRepositoryImpl(
+        authApi, sessionApi(), tokenManager, logoutRevoker, json, contextStore,
+        offlineGrantCoordinator = offlineGrantCoordinator,
+    )
+
+    private fun syntheticOfflineContext() = OfflineContext(
+        userId = "123e4567-e89b-42d3-a456-426614174000",
+        sessionId = "123e4567-e89b-42d3-a456-426614174001",
+        deviceThumbprint = "A".repeat(43),
+        institutionId = "123e4567-e89b-42d3-a456-426614174002",
+        role = "STUDENT",
+        studentId = "123e4567-e89b-42d3-a456-426614174003",
+        authVersion = 1,
+        contextRevision = "B".repeat(43),
+    )
+
+    private class TestOfflineGrantCoordinator(private val context: OfflineContext) : OfflineGrantCoordinator {
+        override suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: MobileRole) = false
+        override suspend fun restoreOfflineSession() = context
+        override fun clearContext() = Unit
+    }
 
     private fun deferredProfileDispatcher(
         profileEntered: CountDownLatch,

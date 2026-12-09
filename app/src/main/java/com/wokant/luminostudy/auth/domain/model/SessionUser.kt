@@ -15,7 +15,9 @@ data class SessionUser(
     val email: String,
     val firstName: String,
     val lastName: String,
-    val memberships: List<SchoolMembership>
+    val memberships: List<SchoolMembership>,
+    /** True only for a locally restored, grant-authorized read-only session. */
+    val offlineOnly: Boolean = false,
 ) {
     val roles: Set<MobileRole> get() = memberships.flatMapTo(linkedSetOf()) { it.roles }
 

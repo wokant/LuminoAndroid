@@ -6,8 +6,10 @@ import android.os.Bundle
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import dagger.hilt.android.HiltAndroidApp
 import com.wokant.luminostudy.offline.OfflineSnapshotStore
+import com.wokant.luminostudy.network.ConnectivityRestorationEvents
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +19,7 @@ import kotlinx.coroutines.launch
 @HiltAndroidApp
 class LuminoStudyApplication : Application(), Application.ActivityLifecycleCallbacks {
     @Inject lateinit var offlineSnapshotStore: OfflineSnapshotStore
+    @Inject lateinit var connectivityRestorationEvents: ConnectivityRestorationEvents
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var startedActivities = 0
@@ -47,9 +50,29 @@ class LuminoStudyApplication : Application(), Application.ActivityLifecycleCallb
 
     private fun registerConnectivityObserver() {
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val activeNetwork = manager.activeNetwork
+        val activeCapabilities = activeNetwork?.let(manager::getNetworkCapabilities)
+        connectivityRestorationEvents.initialize(
+            currentNetworkKey = activeNetwork?.hashCode(),
+            isValidated = activeCapabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
+        )
         val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onLost(network: Network) {
+                connectivityRestorationEvents.onLost(network.hashCode())
+            }
+
             override fun onAvailable(network: Network) {
-                appScope.launch { runCatching { offlineSnapshotStore.onConnectionRestored() } }
+                connectivityRestorationEvents.onAvailable(network.hashCode(), isValidated = false)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    appScope.launch { runCatching { offlineSnapshotStore.onConnectionRestored() } }
+                }
+                connectivityRestorationEvents.onCapabilitiesChanged(
+                    network.hashCode(),
+                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                )
             }
         }
         runCatching { manager.registerDefaultNetworkCallback(callback) }

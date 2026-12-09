@@ -78,6 +78,9 @@ private fun SubjectList(
                 modifier = modifier.fillMaxSize().testTag("student-subjects-list"),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (state.snapshotStatus.offline || state.snapshotStatus.stale) {
+                    item { OfflineSnapshotStatusLabel(state.snapshotStatus, Modifier.padding(horizontal = 8.dp)) }
+                }
                 items(state.subjects, key = DashboardSubject::assignmentId) { subject ->
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable { onOpen(subject.assignmentId) }.testTag("student-subject-${subject.assignmentId}"),
@@ -85,7 +88,11 @@ private fun SubjectList(
                     ) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text(subject.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-                            Text(stringResource(R.string.dashboard_class_teacher, subject.classroom, subject.teacherName), style = MaterialTheme.typography.bodyMedium)
+                            if (subject.classroom.isNotEmpty() || subject.teacherName.isNotEmpty()) {
+                                val classTeacher = if (subject.teacherName.isEmpty()) subject.classroom
+                                else stringResource(R.string.dashboard_class_teacher, subject.classroom, subject.teacherName)
+                                Text(classTeacher, style = MaterialTheme.typography.bodyMedium)
+                            }
                             Text(stringResource(R.string.subject_view_details), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         }
                     }

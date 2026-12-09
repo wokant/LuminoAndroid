@@ -138,6 +138,10 @@
     <string name="schedule_empty_day">No hay clases programadas para este día.</string>
     <string name="schedule_error_title">No se pudo cargar el horario</string>
     <string name="schedule_teacher">Profesor: %1$s</string>
+    <string name="offline_data_available">Información guardada disponible sin conexión.</string>
+    <string name="offline_data_updated">Información guardada · Última actualización: %1$s</string>
+    <string name="offline_data_stale">La información guardada puede estar desactualizada.</string>
+    <string name="offline_data_stale_updated">La información guardada puede estar desactualizada · Actualizada: %1$s</string>
     <string name="student_academic_period">Período académico</string>
     <string name="student_academic_all_periods">Todos los períodos</string>
     <string name="student_grades_loading">Cargando calificaciones…</string>

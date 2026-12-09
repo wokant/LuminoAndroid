@@ -13,6 +13,7 @@ import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.offline.OfflineSnapshotStore
+import com.wokant.luminostudy.offline.OfflineGrantCoordinator
 import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.domain.model.toDomainSessionUser
 import com.wokant.luminostudy.network.ApiFailure
@@ -20,6 +21,7 @@ import com.wokant.luminostudy.network.ApiErrorResponseDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +43,7 @@ class AuthRepositoryImpl @Inject constructor(
     private val json: Json,
     private val contextStore: MobileContextStore? = null,
     private val offlineSnapshotStore: OfflineSnapshotStore? = null,
+    private val offlineGrantCoordinator: OfflineGrantCoordinator? = null,
 ) : AuthRepository {
     private val mutableSession = MutableStateFlow<SessionUser?>(null)
     override val session: StateFlow<SessionUser?> = mutableSession.asStateFlow()
@@ -53,7 +56,11 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     private fun clearSessionAfterTokenInvalidation(invalidatedGeneration: Long) {
-        offlineSnapshotStore?.blockAfterUnauthorized()
+        offlineSnapshotStore?.let { store ->
+            // SessionTokenManager invokes this listener on its worker thread. Persist the
+            // deny-only marker before returning so a process death cannot reopen the grant.
+            runBlocking(Dispatchers.IO) { store.blockAfterUnauthorizedDurably() }
+        }
         synchronized(stateLock) {
             val currentTokens = tokenManager.snapshot()
             if (currentTokens.generation != invalidatedGeneration ||
@@ -67,7 +74,7 @@ class AuthRepositoryImpl @Inject constructor(
 
     override suspend fun login(email: String, password: String): SessionUser = authTransitionMutex.withLock {
         offlineSnapshotStore?.blockAfterContextChange()
-        runCatching { offlineSnapshotStore?.invalidateAll() }
+        offlineSnapshotStore?.invalidateAll()
         val (operationEpoch, previousCredentials) = synchronized(stateLock) {
             sessionEpoch += 1
             mutableSession.value = null
@@ -113,18 +120,23 @@ class AuthRepositoryImpl @Inject constructor(
         val (operationEpoch, initialTokens) = synchronized(stateLock) {
             sessionEpoch to tokenManager.snapshot()
         }
-        if (initialTokens.refresh == null) return null
+        if (initialTokens.refresh == null) return restoreOfflineSession(operationEpoch)
         val access = try {
             withContext(Dispatchers.IO) { tokenManager.restoreBlocking(initialTokens.generation) }
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {
             if (!isEpochCurrent(operationEpoch)) throw SessionOperationSupersededException()
-            if (failure.isTransientRestoreFailure()) throw failure
+            if (failure.isTransientRestoreFailure()) {
+                restoreOfflineSession(operationEpoch)?.let { return it }
+                throw failure
+            }
+            blockAndInvalidateOfflineData()
             clearSessionIfCurrentEpoch(operationEpoch)?.refresh?.let { logoutRevoker.revoke(it) }
             return null
         }
         if (access == null) {
+            blockAndInvalidateOfflineData()
             clearSessionIfEmptyForEpoch(operationEpoch)
             return null
         }
@@ -142,7 +154,11 @@ class AuthRepositoryImpl @Inject constructor(
             throw failure
         } catch (failure: Exception) {
             if (!preserveFailureForCurrentSession(operation)) return null
-            if (failure.isTransientRestoreFailure()) throw failure
+            if (failure.isTransientRestoreFailure()) {
+                restoreOfflineSession(operation.epoch)?.let { return it }
+                throw failure
+            }
+            blockAndInvalidateOfflineData()
             revokeAndClear(operation)
             null
         }
@@ -151,7 +167,22 @@ class AuthRepositoryImpl @Inject constructor(
     override suspend fun refreshProfile(): SessionUser {
         val operation = captureOperation()
         return try {
-            val user = loadAndValidateUser(operation)
+            val previous = mutableSession.value
+            val access = if (previous?.offlineOnly == true) {
+                withContext(Dispatchers.IO) { tokenManager.restoreBlocking(operation.tokenGeneration) }
+                    ?: throw ApiFailure.Http(401, null)
+            } else {
+                tokenManager.currentAccessToken()
+            }
+            val user = loadAndValidateUser(operation, access)
+            if (previous?.offlineOnly == true) {
+                val selected = contextStore?.read(previous.id)
+                if (selected == null || !user.allows(selected)) {
+                    blockAndInvalidateOfflineData()
+                    revokeAndClear(operation)
+                    throw ApiFailure.Http(403, null)
+                }
+            }
             publishIfCurrent(operation, user)
             user
         } catch (failure: CancellationException) {
@@ -160,6 +191,9 @@ class AuthRepositoryImpl @Inject constructor(
             if (!preserveFailureForCurrentSession(operation)) throw failure
             if ((failure is ApiFailure.Http && failure.statusCode in setOf(401, 403)) ||
                 failure == ApiFailure.InvalidResponse) {
+                if (failure is ApiFailure.Http && failure.statusCode in setOf(401, 403)) {
+                    blockAndInvalidateOfflineData()
+                }
                 revokeAndClear(operation)
             }
             throw failure
@@ -168,9 +202,13 @@ class AuthRepositoryImpl @Inject constructor(
 
     override suspend fun logout(): LogoutOutcome = authTransitionMutex.withLock {
         offlineSnapshotStore?.blockAfterContextChange()
-        runCatching { offlineSnapshotStore?.invalidateAll() }
+        offlineSnapshotStore?.invalidateAll()
         val (logoutEpoch, credentials, profile) = synchronized(stateLock) {
             Triple(sessionEpoch, tokenManager.snapshot(), mutableSession.value)
+        }
+        if (profile?.offlineOnly == true) {
+            clearSessionForLogoutIfCurrent(logoutEpoch, credentials.generation)
+            return@withLock LogoutOutcome.LOCAL_LOGOUT_REMOTE_REVOCATION_UNAVAILABLE
         }
         val hasActiveSession = credentials.access != null || credentials.refresh != null || profile != null
         if (!hasActiveSession) {
@@ -213,10 +251,14 @@ class AuthRepositoryImpl @Inject constructor(
     override suspend fun logoutAll(): Boolean = authTransitionMutex.withLock {
         offlineSnapshotStore?.blockAfterContextChange()
         withContext(NonCancellable) {
-            runCatching { offlineSnapshotStore?.invalidateAll() }
+            offlineSnapshotStore?.invalidateAll()
             val (logoutEpoch, credentials) = synchronized(stateLock) {
                 sessionEpoch += 1
                 sessionEpoch to tokenManager.snapshot()
+            }
+            if (mutableSession.value?.offlineOnly == true) {
+                clearSessionForLogoutIfCurrent(logoutEpoch, credentials.generation)
+                return@withContext false
             }
             try {
                 if (credentials.access == null && credentials.refresh == null) {
@@ -285,6 +327,30 @@ class AuthRepositoryImpl @Inject constructor(
 
     private fun captureOperation(): SessionOperation = synchronized(stateLock) {
         SessionOperation(sessionEpoch, tokenManager.snapshot().generation)
+    }
+
+    private suspend fun restoreOfflineSession(operationEpoch: Long): SessionUser? {
+        if (!isEpochCurrent(operationEpoch)) return null
+        val context = offlineGrantCoordinator?.restoreOfflineSession() ?: return null
+        if (context.role != MobileRole.STUDENT.name) return null
+        val selected = contextStore?.read(context.userId) ?: return null
+        if (selected.schoolId != context.institutionId || selected.role != MobileRole.STUDENT) return null
+        val user = SessionUser(
+            id = context.userId,
+            email = "",
+            firstName = "",
+            lastName = "",
+            memberships = listOf(SchoolMembership(context.institutionId, "", setOf(MobileRole.STUDENT))),
+            offlineOnly = true,
+        )
+        val current = tokenManager.snapshot()
+        publishIfCurrent(SessionOperation(operationEpoch, current.generation), user)
+        return user
+    }
+
+    private suspend fun blockAndInvalidateOfflineData() {
+        offlineSnapshotStore?.blockAfterUnauthorized()
+        offlineSnapshotStore?.invalidateAll()
     }
 
     private fun isCurrentLocked(operation: SessionOperation): Boolean =

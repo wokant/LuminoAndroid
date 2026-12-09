@@ -381,7 +381,8 @@ fun RolePortalScreen(
     loginViewModel: LoginViewModel,
     onChangeInstitution: () -> Unit,
     onChangeRole: () -> Unit,
-    studentDashboardViewModel: StudentDashboardViewModel? = null
+    studentDashboardViewModel: StudentDashboardViewModel? = null,
+    connectivityRefreshRevision: Long = 0,
 ) {
     val primaryDestinations = remember(context.role) {
         when (context.role) {
@@ -434,6 +435,14 @@ fun RolePortalScreen(
         }
     }
 
+    LaunchedEffect(connectivityRefreshRevision) {
+        if (connectivityRefreshRevision == 0L || showingMore || context.role != MobileRole.STUDENT) return@LaunchedEffect
+        when (currentDestination.title) {
+            SubjectsDestination.title -> studentDashboardViewModel?.loadSubjects(context)
+            ScheduleDestination.title -> studentDashboardViewModel?.loadSchedule(context)
+        }
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -480,6 +489,7 @@ fun RolePortalScreen(
                             )
                         },
                         modifier = Modifier.semantics { selected = isSelected }
+                            .testTag("portal-nav-${destination.label}"),
                     )
                 }
             }

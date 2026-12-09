@@ -54,8 +54,9 @@ fun LuminoStudyApp(
         else -> Route.SPLASH
     }
 
-    LaunchedEffect(contextState) {
-        val portal = contextState as? MobileContextUiState.Portal
+    val portalContext = (contextState as? MobileContextUiState.Portal)
+    LaunchedEffect(portalContext?.user?.id, portalContext?.context) {
+        val portal = portalContext
         if (portal == null) {
             studentDashboardViewModel.clear()
         } else {
@@ -103,7 +104,8 @@ fun LuminoStudyApp(
                     loginViewModel = loginViewModel,
                     onChangeInstitution = contextViewModel::changeInstitution,
                     onChangeRole = contextViewModel::changeRole,
-                    studentDashboardViewModel = studentDashboardViewModel
+                    studentDashboardViewModel = studentDashboardViewModel,
+                    connectivityRefreshRevision = portal.connectivityRefreshRevision,
                 )
             }
         }

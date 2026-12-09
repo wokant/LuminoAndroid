@@ -138,6 +138,10 @@
     <string name="schedule_empty_day">No classes are scheduled for this day.</string>
     <string name="schedule_error_title">The schedule could not be loaded</string>
     <string name="schedule_teacher">Teacher: %1$s</string>
+    <string name="offline_data_available">Saved information is available offline.</string>
+    <string name="offline_data_updated">Saved information · Last updated: %1$s</string>
+    <string name="offline_data_stale">Saved information may be out of date.</string>
+    <string name="offline_data_stale_updated">Saved information may be out of date · Updated: %1$s</string>
     <string name="student_academic_period">Academic period</string>
     <string name="student_academic_all_periods">All periods</string>
     <string name="student_grades_loading">Loading grades…</string>

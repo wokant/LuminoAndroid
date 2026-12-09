@@ -61,6 +61,53 @@ class OfflineGrantVerifier(
             claims.expiresAtEpochSeconds <= now
         ) reject()
 
+        return acceptedGrant(compactJws, trustedJwks, claims, wallClockMillis, elapsedRealtimeMillis, bootCount)
+    }
+
+    /** Accepts a server-issued grant after deriving its full context from the signed claims. */
+    internal fun acceptIssuedOnline(
+        compactJws: String,
+        trustedJwks: TrustedOfflineJwks,
+        expectedUserId: String,
+        expectedInstitutionId: String,
+        expectedRole: String,
+        expectedDeviceThumbprint: String,
+        expectedModules: Set<OfflineModule>,
+        wallClockMillis: Long,
+        elapsedRealtimeMillis: Long,
+        bootCount: Long,
+    ): Pair<OfflineContext, AcceptedOfflineGrant> {
+        if (trustedJwks.keys.isEmpty() || trustedJwks.keys.size > MAX_TRUSTED_KEYS) reject()
+        val claims = verifySignatureAndClaims(compactJws, trustedJwks.keys)
+        if (claims.userId != expectedUserId || claims.institutionId != expectedInstitutionId ||
+            claims.role != expectedRole || claims.deviceThumbprint != expectedDeviceThumbprint ||
+            claims.modules.keys != expectedModules
+        ) reject()
+        val context = OfflineContext(
+            userId = claims.userId,
+            sessionId = claims.sessionId,
+            deviceThumbprint = claims.deviceThumbprint,
+            institutionId = claims.institutionId,
+            role = claims.role,
+            studentId = claims.studentId,
+            authVersion = claims.authVersion,
+            contextRevision = claims.contextRevision,
+        )
+        return context to acceptedGrant(
+            compactJws, trustedJwks, claims, wallClockMillis, elapsedRealtimeMillis, bootCount,
+        )
+    }
+
+    private fun acceptedGrant(
+        compactJws: String,
+        trustedJwks: TrustedOfflineJwks,
+        claims: OfflineGrantClaims,
+        wallClockMillis: Long,
+        elapsedRealtimeMillis: Long,
+        bootCount: Long,
+    ): AcceptedOfflineGrant {
+        val now = wallClockMillis / 1000
+        if (claims.issuedAtEpochSeconds > now || claims.notBeforeEpochSeconds > now || claims.expiresAtEpochSeconds <= now) reject()
         val remainingMillis = (claims.expiresAtEpochSeconds * 1000L) - wallClockMillis
         if (remainingMillis <= 0 || remainingMillis > MAX_OFFLINE_MILLIS) reject()
         val deadline = Math.addExact(elapsedRealtimeMillis, remainingMillis)
