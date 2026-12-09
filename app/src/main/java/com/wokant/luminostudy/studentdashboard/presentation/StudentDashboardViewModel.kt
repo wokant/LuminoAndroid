@@ -82,8 +82,16 @@ sealed interface StudentScheduleUiState {
 sealed interface StudentGradesUiState {
     data object Idle : StudentGradesUiState
     data object Loading : StudentGradesUiState
-    data class Empty(val grades: StudentGrades) : StudentGradesUiState
-    data class Success(val grades: StudentGrades) : StudentGradesUiState
+    data class Empty(
+        val grades: StudentGrades,
+        val snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus =
+            com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus(),
+    ) : StudentGradesUiState
+    data class Success(
+        val grades: StudentGrades,
+        val snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus =
+            com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus(),
+    ) : StudentGradesUiState
     data object Unauthorized : StudentGradesUiState
     data object Forbidden : StudentGradesUiState
     data object InvalidResponse : StudentGradesUiState
@@ -182,11 +190,15 @@ class StudentDashboardViewModel @Inject constructor(
             mutableGradesState.value = StudentGradesUiState.Loading
             try {
                 val coroutineContext = currentCoroutineContext()
-                loadStudentDashboard.loadGrades(StudentDashboardContext(context.schoolId), academicPeriodId).fold(
-                    onSuccess = { grades ->
+                loadStudentDashboard.loadGradesSnapshot(StudentDashboardContext(context.schoolId), academicPeriodId).fold(
+                    onSuccess = { snapshot ->
                         coroutineContext.ensureActive()
-                        mutableGradesState.value = if (grades.items.isEmpty()) StudentGradesUiState.Empty(grades)
-                        else StudentGradesUiState.Success(grades)
+                        val grades = snapshot.value
+                        mutableGradesState.value = if (grades.items.isEmpty()) {
+                            StudentGradesUiState.Empty(grades, snapshot.status)
+                        } else {
+                            StudentGradesUiState.Success(grades, snapshot.status)
+                        }
                     },
                     onFailure = { failure ->
                         coroutineContext.ensureActive()

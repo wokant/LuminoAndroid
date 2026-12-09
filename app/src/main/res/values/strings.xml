@@ -149,6 +149,7 @@
     <string name="student_grades_no_enrollment">No hay una matrícula activa para consultar calificaciones.</string>
     <string name="student_grades_empty">No hay calificaciones publicadas para este período.</string>
     <string name="student_grade_not_published">Sin publicar</string>
+    <string name="student_grade_offline_assessment">Evaluación</string>
     <string name="student_grade_course_subject">%1$s · %2$s</string>
     <string name="student_grade_period_teacher">%1$s · %2$s</string>
     <string name="student_grade_created_at">Fecha: %1$s</string>

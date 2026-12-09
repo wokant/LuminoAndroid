@@ -131,6 +131,8 @@ interface StudentDashboardRepository {
         loadSchedule(context).map { AcademicSnapshotResult(it, AcademicSnapshotStatus()) }
     suspend fun loadGrades(context: StudentDashboardContext, academicPeriodId: String? = null): Result<StudentGrades> =
         Result.failure(UnsupportedOperationException("Student grades are unavailable"))
+    suspend fun loadGradesSnapshot(context: StudentDashboardContext, academicPeriodId: String?): Result<AcademicSnapshotResult<StudentGrades>> =
+        loadGrades(context, academicPeriodId).map { AcademicSnapshotResult(it, AcademicSnapshotStatus()) }
     suspend fun loadAttendance(context: StudentDashboardContext, filters: StudentAttendanceFilters = StudentAttendanceFilters()): Result<StudentAttendance> =
         Result.failure(UnsupportedOperationException("Student attendance is unavailable"))
 }
@@ -143,5 +145,7 @@ class LoadStudentDashboard(private val repository: StudentDashboardRepository) {
     suspend fun loadSchedule(context: StudentDashboardContext) = repository.loadSchedule(context)
     suspend fun loadScheduleSnapshot(context: StudentDashboardContext) = repository.loadScheduleSnapshot(context)
     suspend fun loadGrades(context: StudentDashboardContext, academicPeriodId: String? = null) = repository.loadGrades(context, academicPeriodId)
+    suspend fun loadGradesSnapshot(context: StudentDashboardContext, academicPeriodId: String?) =
+        repository.loadGradesSnapshot(context, academicPeriodId)
     suspend fun loadAttendance(context: StudentDashboardContext, filters: StudentAttendanceFilters = StudentAttendanceFilters()) = repository.loadAttendance(context, filters)
 }
