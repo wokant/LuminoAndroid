@@ -128,7 +128,8 @@ private fun GradeCard(grade: StudentGradeItem, offline: Boolean) {
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                if (offline) stringResource(R.string.student_grade_offline_assessment) else grade.assessmentName,
+                if (offline && grade.assessmentName.isBlank()) stringResource(R.string.student_grade_offline_assessment)
+                else grade.assessmentName,
                 style = MaterialTheme.typography.titleMedium
             )
             Text(

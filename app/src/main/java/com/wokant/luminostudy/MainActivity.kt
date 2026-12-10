@@ -22,6 +22,11 @@ class MainActivity : ComponentActivity() {
         super.attachBaseContext(com.wokant.luminostudy.app.AppLocale.wrap(newBase))
     }
 
+    override fun onResume() {
+        super.onResume()
+        studentDashboardViewModel.recheckOfflineSnapshotAccess()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

@@ -15,17 +15,13 @@ import retrofit2.HttpException
 interface OfflineGrantCoordinator {
     /** Obtains and verifies a fresh, server-issued grant for the already authenticated student context. */
     suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: MobileRole): Boolean
-    /** Obtains a least-privilege grant for one student module and one exact academic period. */
     suspend fun authorizeOnlineScope(context: OfflineContext, module: OfflineModule, academicPeriodId: String): Boolean = false
-    /** Restores the one locally stored context only after its grant and device binding verify. */
-    suspend fun restoreOfflineSession(): OfflineContext? = null
     fun clearContext()
 }
 
 class DisabledOfflineGrantCoordinator : OfflineGrantCoordinator {
     override suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: MobileRole): Boolean = false
     override suspend fun authorizeOnlineScope(context: OfflineContext, module: OfflineModule, academicPeriodId: String) = false
-    override suspend fun restoreOfflineSession(): OfflineContext? = null
     override fun clearContext() = Unit
 }
 
@@ -45,32 +41,11 @@ class BackendOfflineGrantCoordinator @Inject constructor(
         contextResolver.clear()
     }
 
-    override suspend fun restoreOfflineSession(): OfflineContext? {
-        return try {
-            val restored = snapshotStore.restoreSingleStoredGrant() ?: return null
-            val context = restored.context
-            val selected = contextStore.read(context.userId)
-            if (context.role != MobileRole.STUDENT.name ||
-                selected != MobileContext(context.institutionId, MobileRole.STUDENT) ||
-                deviceKeys.devicePublicJwk().thumbprint != context.deviceThumbprint
-            ) return null
-
-            val partition = OfflinePartition(context, OfflineModule.SUBJECTS)
-            if (!snapshotStore.activateFromStoredGrant(partition)) return null
-            contextResolver.activate(context.userId, context.institutionId, MobileRole.STUDENT, context)
-            currentGrant = CurrentGrant(context.userId, context.institutionId, restored.grant.verified.claims.jti)
-            context
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     override suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: MobileRole): Boolean {
         if (role != MobileRole.STUDENT) return false
         return try {
-            revalidateCurrentGrant(userId, schoolId)
+            if (!revalidateCurrentGrant(userId, schoolId)) return false
+            val authorizationGeneration = snapshotStore.captureWriteGeneration()
             val jwks = trust.refresh() ?: return false
             val deviceKey = deviceKeys.devicePublicJwk()
             val challengeResponse = api.challenge(
@@ -107,6 +82,7 @@ class BackendOfflineGrantCoordinator @Inject constructor(
                 expectedRole = role.name,
                 expectedDeviceThumbprint = deviceKey.thumbprint,
                 expectedModules = SUBJECTS_AND_SCHEDULE,
+                expectedGeneration = authorizationGeneration,
             )
             contextResolver.activate(userId, schoolId, role, accepted.context)
             currentGrant = CurrentGrant(userId, schoolId, accepted.grant.verified.claims.jti)
@@ -136,13 +112,12 @@ class BackendOfflineGrantCoordinator @Inject constructor(
             contextStore.read(context.userId) != MobileContext(context.institutionId, MobileRole.STUDENT) ||
             deviceKeys.devicePublicJwk().thumbprint != context.deviceThumbprint
         ) return false
-        val base = currentGrant ?: return false
-        if (base.userId != context.userId || base.schoolId != context.institutionId) return false
+        val session = currentGrant ?: return false
+        if (session.userId != context.userId || session.schoolId != context.institutionId) return false
+        val partition = OfflinePartition(context, module, academicPeriodId)
         return try {
-            OfflinePartition(context, module, academicPeriodId).canonical()
-            revalidateCurrentGrant(context.userId, context.institutionId)
-            if (currentGrant == null) return false
-            val partition = OfflinePartition(context, module, academicPeriodId)
+            partition.canonical()
+            if (!revalidateCurrentGrant(context.userId, context.institutionId)) return false
             val existingJti = snapshotStore.authorizedGrantId(partition)
             if (existingJti != null) {
                 val status = api.status(context.institutionId, OfflineGrantStatusRequestDto(existingJti))
@@ -154,6 +129,8 @@ class BackendOfflineGrantCoordinator @Inject constructor(
                 snapshotStore.invalidateScope(partition)
                 return false
             }
+
+            val authorizationGeneration = snapshotStore.captureWriteGeneration()
             val jwks = trust.refresh() ?: return false
             val deviceKey = deviceKeys.devicePublicJwk()
             if (deviceKey.thumbprint != context.deviceThumbprint) return false
@@ -191,39 +168,39 @@ class BackendOfflineGrantCoordinator @Inject constructor(
                 expectedRole = context.role,
                 expectedDeviceThumbprint = context.deviceThumbprint,
                 expectedModules = setOf(module),
+                expectedGeneration = authorizationGeneration,
                 expectedAcademicPeriodId = academicPeriodId,
                 expectedContext = context,
+                replacePriorIssuedContexts = false,
             )
-            if (accepted.context != context) {
-                snapshotStore.invalidateAll()
-                clearContext()
-                return false
-            }
+            if (accepted.context != context) return false
             snapshotStore.activateFromStoredGrant(partition)
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (failure: OfflinePersistenceUnavailableException) {
+            throw failure
         } catch (_: IOException) {
             false
         } catch (failure: HttpException) {
             blockForAuthorizationResponse(failure.code())
             false
-        } catch (failure: ApiFailure) {
+        } catch (_: ApiFailure) {
             false
         } catch (_: Exception) {
             false
         }
     }
 
-    private suspend fun revalidateCurrentGrant(userId: String, schoolId: String) {
-        val existing = currentGrant ?: return
-        if (existing.userId != userId || existing.schoolId != schoolId) return
+    private suspend fun revalidateCurrentGrant(userId: String, schoolId: String): Boolean {
+        val existing = currentGrant ?: return true
+        if (existing.userId != userId || existing.schoolId != schoolId) return true
         val response = api.status(schoolId, OfflineGrantStatusRequestDto(existing.jti))
         if (response.isSuccessful) {
-            if (response.body()?.active == true) return
+            if (response.body()?.active == true) return true
             snapshotStore.blockAfterContextChange()
             snapshotStore.invalidateAll()
             clearContext()
-            return
+            return true
         }
         when (response.code()) {
             UNAUTHORIZED -> {
@@ -237,6 +214,7 @@ class BackendOfflineGrantCoordinator @Inject constructor(
             }
             else -> throw IOException("Grant status could not be revalidated")
         }
+        return false
     }
 
     private suspend fun blockForAuthorizationResponse(statusCode: Int) {
