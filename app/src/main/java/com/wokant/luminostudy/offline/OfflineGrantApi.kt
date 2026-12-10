@@ -32,9 +32,13 @@ data class OfflineGrantJwksResponseDto(val version: String, val keys: List<Offli
 data class OfflineGrantDevicePublicJwkDto(val kty: String, val crv: String, val x: String, val y: String)
 
 @Serializable
+data class OfflineGrantChallengeFiltersDto(val academicPeriodId: String)
+
+@Serializable
 data class OfflineGrantChallengeRequestDto(
     val devicePublicKey: OfflineGrantDevicePublicJwkDto,
     val modules: List<String>,
+    val filters: OfflineGrantChallengeFiltersDto? = null,
 )
 
 @Serializable

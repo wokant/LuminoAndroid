@@ -15,6 +15,8 @@ import com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem
 import com.wokant.luminostudy.offline.OfflineModule
 import com.wokant.luminostudy.offline.OfflinePartition
 import com.wokant.luminostudy.offline.OfflineSnapshotStore
+import com.wokant.luminostudy.offline.OfflineGrantCoordinator
+import com.wokant.luminostudy.offline.DisabledOfflineGrantCoordinator
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import javax.inject.Inject
@@ -23,8 +25,9 @@ class StudentDashboardRemoteRepository @Inject constructor(
     private val api: StudentDashboardApi,
     private val offlineSnapshotStore: OfflineSnapshotStore?,
     private val offlineContextResolver: OfflineAcademicContextResolver = DisabledOfflineAcademicContextResolver(),
+    private val offlineGrantCoordinator: OfflineGrantCoordinator = DisabledOfflineGrantCoordinator(),
 ) : StudentDashboardRepository {
-    constructor(api: StudentDashboardApi) : this(api, null, DisabledOfflineAcademicContextResolver())
+    constructor(api: StudentDashboardApi) : this(api, null, DisabledOfflineAcademicContextResolver(), DisabledOfflineGrantCoordinator())
     override suspend fun loadGrades(context: StudentDashboardContext, academicPeriodId: String?) =
         loadGradesSnapshot(context, academicPeriodId).map { it.value }
 
@@ -32,11 +35,29 @@ class StudentDashboardRemoteRepository @Inject constructor(
         context: StudentDashboardContext,
         academicPeriodId: String?,
     ): Result<AcademicSnapshotResult<com.wokant.luminostudy.studentdashboard.domain.StudentGrades>> {
-        val scope = academicPeriodId?.let { cacheScope(context, OfflineModule.GRADES, it) }
-        if (offlineContextResolver.isOfflineOnly(context)) {
-            return readOfflineGrades(context, academicPeriodId, scope)
+        val offlineOnly = offlineContextResolver.isOfflineOnly(context)
+        val verifiedContext = offlineContextResolver.currentFor(context)
+        val requestedPeriod = academicPeriodId ?: if (offlineOnly) {
+            verifiedContext?.let { offlineSnapshotStore?.uniqueAuthorizedPeriod(it, OfflineModule.GRADES) }
+        } else null
+        if (offlineOnly) {
+            if (requestedPeriod == null) return Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
+            val scope = cacheScope(context, OfflineModule.GRADES, requestedPeriod)
+            return readOfflineGrades(context, requestedPeriod, scope)
                 ?: Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
         }
+        if (academicPeriodId != null && verifiedContext != null) {
+            // The Backend signs this module and exact period as one scope. Failure to mint a
+            // fresh scope does not alter the online response; it only prevents new persistence.
+            try {
+                offlineGrantCoordinator.authorizeOnlineScope(verifiedContext, OfflineModule.GRADES, academicPeriodId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Online Grades remain available; no new snapshot is written without a valid grant.
+            }
+        }
+        val scope = academicPeriodId?.let { cacheScope(context, OfflineModule.GRADES, it) }
         return try {
             val response = api.grades(context.schoolId, context.academicYearId, academicPeriodId)
             when {

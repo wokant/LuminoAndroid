@@ -53,7 +53,7 @@ fun StudentGradesScreen(
     var selectedPeriod by rememberSaveable(selectionScopeKey) { mutableStateOf<String?>(null) }
     when (state) {
         StudentGradesUiState.Idle, StudentGradesUiState.Loading -> LoadingScreen(R.string.student_grades_loading, modifier)
-        is StudentGradesUiState.Success -> GradesContent(state.grades, state.snapshotStatus, selectedPeriod, { periodId ->
+        is StudentGradesUiState.Success -> GradesContent(state.grades, state.snapshotStatus, selectedPeriod ?: restoredOfflinePeriod(state.grades, state.snapshotStatus), { periodId ->
             selectedPeriod = periodId
             onPeriodSelected(periodId)
         }, modifier)
@@ -63,7 +63,7 @@ fun StudentGradesScreen(
                 title = R.string.nav_grades,
                 message = if (state.grades.hasActiveEnrollment) R.string.student_grades_empty else R.string.student_grades_no_enrollment,
                 modifier = Modifier,
-                showReset = state.grades.periods.isNotEmpty(),
+                showReset = state.grades.periods.isNotEmpty() && !state.snapshotStatus.offline,
                 onReset = { selectedPeriod = null; onPeriodSelected(null) }
             )
         }
@@ -95,7 +95,7 @@ private fun GradesContent(
                         Text(grades.periods.firstOrNull { it.id == selectedPeriod }?.name ?: stringResource(R.string.student_academic_all_periods))
                     }
                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        DropdownMenuItem(
+                        if (!snapshotStatus.offline) DropdownMenuItem(
                             text = { Text(stringResource(R.string.student_academic_all_periods)) },
                             onClick = { expanded = false; onPeriodSelected(null) }
                         )
@@ -113,6 +113,11 @@ private fun GradesContent(
         items(grades.items, key = StudentGradeItem::id) { grade -> GradeCard(grade, offline = snapshotStatus.offline || snapshotStatus.stale) }
     }
 }
+
+private fun restoredOfflinePeriod(
+    grades: StudentGrades,
+    status: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus,
+): String? = if (status.offline && grades.periods.size == 1) grades.periods.single().id else null
 
 @Composable
 private fun GradeCard(grade: StudentGradeItem, offline: Boolean) {
