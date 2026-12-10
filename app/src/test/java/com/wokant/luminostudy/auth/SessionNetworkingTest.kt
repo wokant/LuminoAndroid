@@ -12,6 +12,9 @@ import com.wokant.luminostudy.auth.domain.model.MobileContext
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
+import com.wokant.luminostudy.offline.OfflineContext
+import com.wokant.luminostudy.offline.OfflineGrantRejectedException
+import com.wokant.luminostudy.offline.issuedGrantStartWaitMillis
 import com.wokant.luminostudy.studentdashboard.data.StudentDashboardRemoteRepository
 import com.wokant.luminostudy.studentdashboard.data.remote.StudentDashboardApi
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
@@ -70,6 +73,25 @@ class SessionNetworkingTest {
 
     @After
     fun tearDown() = server.shutdown()
+
+    @Test
+    fun newlyIssuedGrantStartWaitCoversExactBoundaryWithoutChangingTime() {
+        val nbf = 1_800_000_001L
+        val expiry = nbf + 28_800L
+        assertEquals(0L, issuedGrantStartWaitMillis(nbf, expiry, nbf * 1000))
+        assertEquals(1L, issuedGrantStartWaitMillis(nbf, expiry, nbf * 1000 - 1))
+        assertEquals(500L, issuedGrantStartWaitMillis(nbf, expiry, nbf * 1000 - 500))
+        assertEquals(1000L, issuedGrantStartWaitMillis(nbf, expiry, nbf * 1000 - 1000))
+        assertThrows(OfflineGrantRejectedException::class.java) {
+            issuedGrantStartWaitMillis(nbf, expiry, nbf * 1000 - 1001)
+        }
+        assertThrows(OfflineGrantRejectedException::class.java) {
+            issuedGrantStartWaitMillis(nbf, expiry, expiry * 1000)
+        }
+        assertThrows(OfflineGrantRejectedException::class.java) {
+            issuedGrantStartWaitMillis(nbf, nbf, nbf * 1000 - 1)
+        }
+    }
 
     @Test
     fun concurrentExpiredRequestsShareOneRefreshAndStoreRotatedToken() {
@@ -210,6 +232,47 @@ class SessionNetworkingTest {
         assertEquals("stored-refresh", store.read())
         assertNull(tokenManager.currentAccessToken())
         assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun returningUserWithoutOnlineCredentialsCannotRestoreAnAcademicSession() = runBlocking {
+        val context = syntheticOfflineContext()
+        val contextStore = InMemoryMobileContextStore().apply {
+            write(context.userId, MobileContext(context.institutionId, MobileRole.STUDENT))
+        }
+        val repository = repository(contextStore)
+
+        val restored = repository.restoreSession()
+
+        assertNull(restored)
+        assertNull(repository.session.value)
+        assertEquals(MobileContext(context.institutionId, MobileRole.STUDENT), contextStore.read(context.userId))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun failedStartupLeavesNoAcademicSessionUntilOnlineRefreshAndProfileValidation() = runBlocking {
+        val context = syntheticOfflineContext()
+        val contextStore = InMemoryMobileContextStore().apply {
+            write(context.userId, MobileContext(context.institutionId, MobileRole.STUDENT))
+        }
+        val repository = repository(contextStore)
+        store.write("stored-session-refresh")
+        server.enqueue(MockResponse().setResponseCode(503))
+        val failure = assertThrows(ApiFailure.Http::class.java) {
+            runBlocking { repository.restoreSession() }
+        }
+        assertEquals(503, failure.statusCode)
+        assertNull(repository.session.value)
+        assertEquals("/api/v1/auth/refresh", server.takeRequest().path)
+        server.enqueue(refreshResponse("online-access", "rotated-refresh"))
+        server.enqueue(profileResponse(context.userId, "synthetic@example.test", context.institutionId))
+        val online = requireNotNull(repository.restoreSession())
+
+        assertFalse(online.offlineOnly)
+        assertEquals(context.userId, online.id)
+        assertEquals("/api/v1/auth/refresh", server.takeRequest().path)
+        assertEquals("/api/v1/auth/me", server.takeRequest().path)
     }
 
     @Test
@@ -851,8 +914,20 @@ class SessionNetworkingTest {
         assertTrue(timeout.original is IOException)
     }
 
-    private fun repository(contextStore: MobileContextStore? = null): AuthRepositoryImpl =
-        AuthRepositoryImpl(authApi, sessionApi(), tokenManager, logoutRevoker, json, contextStore)
+    private fun repository(
+        contextStore: MobileContextStore? = null,
+    ): AuthRepositoryImpl = AuthRepositoryImpl(authApi, sessionApi(), tokenManager, logoutRevoker, json, contextStore)
+
+    private fun syntheticOfflineContext() = OfflineContext(
+        userId = "123e4567-e89b-42d3-a456-426614174000",
+        sessionId = "123e4567-e89b-42d3-a456-426614174001",
+        deviceThumbprint = "A".repeat(43),
+        institutionId = "123e4567-e89b-42d3-a456-426614174002",
+        role = "STUDENT",
+        studentId = "123e4567-e89b-42d3-a456-426614174003",
+        authVersion = 1,
+        contextRevision = "B".repeat(43),
+    )
 
     private fun deferredProfileDispatcher(
         profileEntered: CountDownLatch,

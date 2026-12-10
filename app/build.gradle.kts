@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -15,6 +17,44 @@ val developmentApiUrl = providers.gradleProperty("luminoDevApiUrl")
     .get()
 val stagingApiUrl = providers.gradleProperty("luminoStagingApiUrl").orElse("").get()
 val productionApiUrl = providers.gradleProperty("luminoProductionApiUrl").orElse("").get()
+val isolatedPhysicalTestPackage = providers.gradleProperty("luminoSp02IsolatedPhysical")
+    .map(String::toBooleanStrict)
+    .orElse(false)
+    .get()
+val isolatedPhysicalTestApplicationIdSuffix = providers.gradleProperty("luminoSp02PhysicalApplicationIdSuffix")
+    .orElse("")
+    .get()
+val isolatedPhysicalLiveRunner = providers.gradleProperty("luminoSp02PhysicalLiveRunner")
+    .map(String::toBooleanStrict)
+    .orElse(false)
+    .get()
+
+require(!isolatedPhysicalLiveRunner || isolatedPhysicalTestPackage) {
+    "luminoSp02PhysicalLiveRunner=true requires the isolated synthetic package."
+}
+
+if (isolatedPhysicalTestPackage) {
+    val packageVariantTasks = setOf("assembleDevDebug", "assembleDevDebugAndroidTest")
+    val requestedTasks = gradle.startParameter.taskNames.map { it.substringAfterLast(':') }.toSet()
+    require(requestedTasks.isNotEmpty() && requestedTasks.all(packageVariantTasks::contains)) {
+        "luminoSp02IsolatedPhysical=true is limited to assembleDevDebug and assembleDevDebugAndroidTest; it cannot be used for install, release, staging, production, or aggregate tasks."
+    }
+    require(isolatedPhysicalTestApplicationIdSuffix == ".dev.sp02physical.ls0505") {
+        "luminoSp02IsolatedPhysical requires the newly authorized isolated package suffix .dev.sp02physical.ls0505."
+    }
+    val physicalApiUri = URI(developmentApiUrl)
+    require(
+        physicalApiUri.scheme == "http" &&
+            physicalApiUri.host == "127.0.0.1" &&
+            physicalApiUri.port in 1..65535 &&
+            physicalApiUri.rawUserInfo == null &&
+            physicalApiUri.rawQuery == null &&
+            physicalApiUri.rawFragment == null &&
+            physicalApiUri.rawPath == "/api/v1/",
+    ) {
+        "luminoSp02IsolatedPhysical requires luminoDevApiUrl=http://127.0.0.1:<valid-port>/api/v1/ with no credentials, query, or fragment."
+    }
+}
 
 android {
     namespace = "com.wokant.luminostudy"
@@ -29,14 +69,19 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Focal instrumentation must not start the Application that purges the installed Room database.
+        testInstrumentationRunner = if (isolatedPhysicalLiveRunner) {
+            "androidx.test.runner.AndroidJUnitRunner"
+        } else {
+            "com.wokant.luminostudy.LuminoHiltTestRunner"
+        }
     }
 
     flavorDimensions += "environment"
     productFlavors {
         create("dev") {
             dimension = "environment"
-            applicationIdSuffix = ".dev"
+            applicationIdSuffix = if (isolatedPhysicalTestPackage) isolatedPhysicalTestApplicationIdSuffix else ".dev"
             buildConfigField("String", "API_BASE_URL", "\"$developmentApiUrl\"")
             buildConfigField("boolean", "ALLOW_LOCAL_CLEARTEXT", "true")
         }
@@ -68,6 +113,11 @@ android {
         compose = true
         buildConfig = true
     }
+
+    if (isolatedPhysicalTestPackage) {
+        val physicalResources = sourceSets.maybeCreate("devDebug").res
+        physicalResources.directories.add("src/devPhysical/res")
+    }
 }
 
 dependencies {
@@ -97,6 +147,8 @@ dependencies {
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.hilt.android.testing)
+    kspAndroidTest(libs.hilt.compiler)
     androidTestImplementation(libs.room.testing)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)

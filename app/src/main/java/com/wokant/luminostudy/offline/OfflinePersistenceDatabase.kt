@@ -59,6 +59,9 @@ interface OfflineGrantDao {
 
     @Query("DELETE FROM offline_grants")
     suspend fun deleteAll()
+
+    @Query("DELETE FROM offline_grants WHERE opaqueContextKey != :preservedKey")
+    suspend fun deleteAllExcept(preservedKey: String)
 }
 
 @Database(entities = [OfflineEnvelopeEntity::class, OfflineGrantEntity::class], version = 1, exportSchema = true)

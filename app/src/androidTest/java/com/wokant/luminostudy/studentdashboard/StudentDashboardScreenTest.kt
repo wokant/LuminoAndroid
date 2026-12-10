@@ -7,6 +7,7 @@ import java.io.FileOutputStream
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
@@ -44,11 +45,13 @@ import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardUiSt
 import com.wokant.luminostudy.auth.domain.AuthRepository
 import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.domain.model.MobileRole
+import com.wokant.luminostudy.auth.domain.model.MobileContext
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.auth.presentation.LoginViewModel
 import com.wokant.luminostudy.auth.presentation.RolePortalScreen
 import com.wokant.luminostudy.ui.theme.LuminoStudyTheme
+import com.wokant.luminostudy.R
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -216,6 +219,53 @@ class StudentDashboardScreenTest {
         }
         screenshot.recycle()
         println("SPRINT01_BOTTOM_SCROLL_SCREENSHOT=${screenshotFile.absolutePath}")
+    }
+
+    @Test
+    fun reconnectRevisionRefreshesOnlyTheVisibleSubjectsModule() {
+        var subjectRequests = 0
+        val repository = object : StudentDashboardRepository {
+            override suspend fun load(context: StudentDashboardContext): Result<StudentDashboard> = Result.success(syntheticDashboard())
+            override suspend fun loadSubjectsSnapshot(context: StudentDashboardContext): Result<com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotResult<List<DashboardSubject>>> {
+                subjectRequests += 1
+                return Result.success(com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotResult(
+                    syntheticDashboard().subjects,
+                    com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus(),
+                ))
+            }
+        }
+        val studentDashboardViewModel = StudentDashboardViewModel(LoadStudentDashboard(repository))
+        val user = SessionUser(
+            id = "synthetic-user",
+            email = "synthetic@example.test",
+            firstName = "Synthetic",
+            lastName = "Student",
+            memberships = listOf(SchoolMembership("synthetic-school", "Synthetic School", setOf(MobileRole.STUDENT))),
+        )
+        val context = MobileContext("synthetic-school", MobileRole.STUDENT)
+        var reconnectRevision by mutableLongStateOf(0L)
+        compose.setContent {
+            LuminoStudyTheme {
+                RolePortalScreen(
+                    user = user,
+                    context = context,
+                    institution = user.memberships.single(),
+                    loginViewModel = LoginViewModel(SyntheticAuthRepository()),
+                    onChangeInstitution = {},
+                    onChangeRole = {},
+                    studentDashboardViewModel = studentDashboardViewModel,
+                    connectivityRefreshRevision = reconnectRevision,
+                )
+            }
+        }
+        // Physical devices may finish registering the Compose root after setContent returns.
+        compose.waitForIdle()
+        compose.onNodeWithTag("portal-nav-${R.string.nav_subjects}").performClick()
+        compose.waitUntil(timeoutMillis = 5_000) { subjectRequests == 1 }
+
+        compose.runOnIdle { reconnectRevision = 1 }
+        compose.waitUntil(timeoutMillis = 5_000) { subjectRequests == 2 }
+        assertEquals("A single reconnect refresh should reload the visible module once", 2, subjectRequests)
     }
 
     private fun syntheticDashboard() = StudentDashboard(

@@ -115,6 +115,11 @@ class AcceptedOfflineGrant internal constructor(
     val verified: VerifiedOfflineGrant,
 )
 
+data class AcceptedIssuedOfflineGrant internal constructor(
+    val context: OfflineContext,
+    val grant: AcceptedOfflineGrant,
+)
+
 /** Created only by an injected trust source that validates the Backend JWKS transport. */
 class TrustedOfflineJwks internal constructor(
     internal val version: String,

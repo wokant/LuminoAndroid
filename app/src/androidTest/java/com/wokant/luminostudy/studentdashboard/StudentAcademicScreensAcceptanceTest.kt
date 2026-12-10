@@ -1,17 +1,23 @@
 package com.wokant.luminostudy.studentdashboard
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -21,6 +27,7 @@ import com.wokant.luminostudy.R
 import com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem
 import com.wokant.luminostudy.studentdashboard.domain.DashboardSubject
 import com.wokant.luminostudy.studentdashboard.domain.StudentAcademicPeriod
+import com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendance
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceItem
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceSummary
@@ -91,6 +98,49 @@ class StudentAcademicScreensAcceptanceTest {
         compose.onNodeWithText("Synthetic Mathematics").assertExists()
         compose.onNodeWithTag("student-subject-synthetic-assignment").assertHasClickAction().performClick()
         compose.runOnIdle { assertEquals("synthetic-assignment", openedAssignment) }
+    }
+
+    @Test
+    fun offlineSubjectAndScheduleViewsShowCacheStatusWithoutExcludedFields() {
+        val lastUpdated = 1_800_000_000_000L
+        val subjectState = StudentSubjectsUiState.Success(
+            listOf(DashboardSubject("synthetic-subject", "synthetic-assignment", "Synthetic Mathematics", "Synthetic Classroom", "")),
+            AcademicSnapshotStatus(offline = true, stale = true, lastUpdatedEpochMillis = lastUpdated),
+        )
+        val scheduleState = StudentScheduleUiState.Success(
+            listOf(
+                DashboardScheduleItem(
+                    LocalDate.now().dayOfWeek.value,
+                    "08:00:00",
+                    "09:00:00",
+                    "Synthetic Mathematics",
+                    "",
+                    "",
+                    null,
+                ),
+            ),
+            AcademicSnapshotStatus(offline = true, stale = false, lastUpdatedEpochMillis = lastUpdated),
+        )
+        compose.setContent {
+            LuminoStudyTheme {
+                Column(Modifier.fillMaxSize()) {
+                    StudentSubjectsScreen(
+                        subjectsState = subjectState,
+                        detailState = StudentSubjectDetailUiState.Idle,
+                        onOpenSubject = {},
+                        onBack = {},
+                        onRetrySubjects = {},
+                        onRetry = {},
+                        modifier = Modifier.height(350.dp),
+                    )
+                    StudentScheduleScreen(scheduleState, onRetry = {}, onClear = {}, modifier = Modifier.height(350.dp))
+                }
+            }
+        }
+        compose.onAllNodesWithTag("offline-snapshot-status").assertCountEquals(2)
+        compose.onAllNodesWithText("Synthetic Mathematics").assertCountEquals(2)
+        compose.onNodeWithText("Synthetic Private Teacher").assertDoesNotExist()
+        compose.onNodeWithText("Synthetic Private Room").assertDoesNotExist()
     }
 
     @Test

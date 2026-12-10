@@ -34,6 +34,9 @@
     <string name="error_session_expired">Your session is no longer available. Sign in again.</string>
     <string name="error_context_forbidden">The selected institution or profile is no longer authorized.</string>
     <string name="error_access_check_failed">Could not verify your access. Please try again.</string>
+    <string name="connection_required_title">You need an internet connection</string>
+    <string name="connection_required_message">To protect your academic information, we need to verify your access again</string>
+    <string name="retry_connection">Retry connection</string>
     <string name="error_context_invalid_response">The service returned information that could not be validated.</string>
     <string name="session_active">Session active</string>
     <string name="sign_out">Sign Out</string>
@@ -138,6 +141,10 @@
     <string name="schedule_empty_day">No classes are scheduled for this day.</string>
     <string name="schedule_error_title">The schedule could not be loaded</string>
     <string name="schedule_teacher">Teacher: %1$s</string>
+    <string name="offline_data_available">Saved information is available offline.</string>
+    <string name="offline_data_updated">Saved information · Last updated: %1$s</string>
+    <string name="offline_data_stale">Saved information may be out of date.</string>
+    <string name="offline_data_stale_updated">Saved information may be out of date · Updated: %1$s</string>
     <string name="student_academic_period">Academic period</string>
     <string name="student_academic_all_periods">All periods</string>
     <string name="student_grades_loading">Loading grades…</string>

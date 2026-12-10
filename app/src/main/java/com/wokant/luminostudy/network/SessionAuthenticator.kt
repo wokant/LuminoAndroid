@@ -2,6 +2,8 @@ package com.wokant.luminostudy.network
 
 import com.wokant.luminostudy.auth.data.security.SessionTokenManager
 import com.wokant.luminostudy.offline.OfflineSnapshotStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import okhttp3.Authenticator
 import okhttp3.Request
 import okhttp3.Response
@@ -13,7 +15,9 @@ class SessionAuthenticator @Inject constructor(
     private val offlineSnapshotStore: OfflineSnapshotStore? = null,
 ) : Authenticator {
     override fun authenticate(route: Route?, response: Response): Request? {
-        offlineSnapshotStore?.blockAfterUnauthorized()
+        offlineSnapshotStore?.let { store ->
+            runBlocking(Dispatchers.IO) { store.blockAfterUnauthorizedDurably() }
+        }
         if (responseCount(response) >= MAX_AUTH_ATTEMPTS) return null
         val failedAuthorization = response.request.header("Authorization")
         val newAccessToken = tokenManager.refreshBlocking(failedAuthorization) ?: return null

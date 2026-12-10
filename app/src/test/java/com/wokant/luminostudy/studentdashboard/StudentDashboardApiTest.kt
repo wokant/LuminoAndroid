@@ -109,6 +109,22 @@ class StudentDashboardApiTest {
     }
 
     @Test
+    fun liveScheduleMappingPreservesBackendIsoTimesBeforeOfflineCivilNormalization() = runBlocking {
+        val isoScheduleJson = scheduleJson
+            .replace("\"startsAt\":\"08:00\"", "\"startsAt\":\"1970-01-01T08:00:00.000Z\"")
+            .replace("\"endsAt\":\"09:00\"", "\"endsAt\":\"1970-01-01T09:00:00.000Z\"")
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(200).setBody(isoScheduleJson))
+            val result = StudentDashboardRemoteRepository(api(server))
+                .loadSchedule(StudentDashboardContext("school-synthetic"))
+
+            assertTrue(result.isSuccess)
+            assertEquals("1970-01-01T08:00:00.000Z", result.getOrThrow().single().startsAt)
+            assertEquals("1970-01-01T09:00:00.000Z", result.getOrThrow().single().endsAt)
+        }
+    }
+
+    @Test
     fun gradesUseStudentEndpointSchoolContextAndDocumentedPeriodFilters() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(200).setBody(gradesJson))

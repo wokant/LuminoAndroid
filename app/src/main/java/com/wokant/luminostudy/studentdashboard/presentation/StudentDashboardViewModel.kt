@@ -4,15 +4,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wokant.luminostudy.auth.domain.model.MobileContext
 import com.wokant.luminostudy.auth.domain.model.MobileRole
+import com.wokant.luminostudy.network.ConnectivityRestorationEvents
 import com.wokant.luminostudy.studentdashboard.data.StudentDashboardException
 import com.wokant.luminostudy.studentdashboard.domain.LoadStudentDashboard
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboard
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
+import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure
 import com.wokant.luminostudy.studentdashboard.domain.StudentGrades
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendance
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters
 import com.wokant.luminostudy.studentdashboard.domain.DashboardSubject
 import com.wokant.luminostudy.studentdashboard.domain.StudentSubjectDetail
+import com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -52,7 +55,10 @@ sealed interface StudentSubjectsUiState {
     data object Idle : StudentSubjectsUiState
     data object Loading : StudentSubjectsUiState
     data object Empty : StudentSubjectsUiState
-    data class Success(val subjects: List<DashboardSubject>) : StudentSubjectsUiState
+    data class Success(
+        val subjects: List<DashboardSubject>,
+        val snapshotStatus: AcademicSnapshotStatus = AcademicSnapshotStatus(),
+    ) : StudentSubjectsUiState
     data object Unauthorized : StudentSubjectsUiState
     data object Forbidden : StudentSubjectsUiState
     data object InvalidResponse : StudentSubjectsUiState
@@ -64,7 +70,10 @@ sealed interface StudentScheduleUiState {
     data object Idle : StudentScheduleUiState
     data object Loading : StudentScheduleUiState
     data object Empty : StudentScheduleUiState
-    data class Success(val entries: List<com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem>) : StudentScheduleUiState
+    data class Success(
+        val entries: List<com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem>,
+        val snapshotStatus: AcademicSnapshotStatus = AcademicSnapshotStatus(),
+    ) : StudentScheduleUiState
     data object Unauthorized : StudentScheduleUiState
     data object Forbidden : StudentScheduleUiState
     data object InvalidResponse : StudentScheduleUiState
@@ -98,7 +107,8 @@ sealed interface StudentAttendanceUiState {
 
 @HiltViewModel
 class StudentDashboardViewModel @Inject constructor(
-    private val loadStudentDashboard: LoadStudentDashboard
+    private val loadStudentDashboard: LoadStudentDashboard,
+    private val connectivity: ConnectivityRestorationEvents = ConnectivityRestorationEvents(),
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<StudentDashboardUiState>(StudentDashboardUiState.Idle)
     val state: StateFlow<StudentDashboardUiState> = mutableState.asStateFlow()
@@ -116,10 +126,57 @@ class StudentDashboardViewModel @Inject constructor(
     private var subjectDetailJob: Job? = null
     private var subjectsJob: Job? = null
     private var scheduleJob: Job? = null
+    private var subjectsDisplayJob: Job? = null
+    private var scheduleDisplayJob: Job? = null
     private var gradesJob: Job? = null
     private var attendanceJob: Job? = null
-    private var activeSchoolId: String? = null
-    private var activeRole: MobileRole? = null
+    private var activeContext: MobileContext? = null
+    private var handledNetworkLoss = connectivity.network.value.lossRevision
+    private var verifiedNetworkRevision = handledNetworkLoss
+
+    init {
+        viewModelScope.launch {
+            connectivity.network.collect { recheckOfflineSnapshotAccess() }
+        }
+    }
+
+    internal fun confirmOnlineContext(networkLossRevision: Long) {
+        discardOnlineStatesAfterNetworkLoss()
+        if (!connectivity.isKnownOffline() && networkLossRevision == connectivity.network.value.lossRevision) {
+            verifiedNetworkRevision = networkLossRevision
+        }
+    }
+
+    private fun needsOnlineVerification(): Boolean = connectivity.network.value.let {
+        it.offline || it.lossRevision != verifiedNetworkRevision
+    }
+
+    private fun discardOnlineStatesAfterNetworkLoss() {
+        val revision = connectivity.network.value.lossRevision
+        if (handledNetworkLoss == revision) return
+        handledNetworkLoss = revision
+        val context = activeContext ?: return
+        clearSubjectDetail()
+        if (mutableState.value != StudentDashboardUiState.Idle) {
+            loadJob?.cancel()
+            mutableState.value = StudentDashboardUiState.NetworkUnavailable
+        }
+        if (mutableGradesState.value != StudentGradesUiState.Idle) {
+            gradesJob?.cancel()
+            mutableGradesState.value = StudentGradesUiState.NetworkUnavailable
+        }
+        if (mutableAttendanceState.value != StudentAttendanceUiState.Idle) {
+            attendanceJob?.cancel()
+            mutableAttendanceState.value = StudentAttendanceUiState.NetworkUnavailable
+        }
+        // Discard the online response. Only the encrypted allowlisted snapshot can be used offline.
+        if (mutableSubjectsState.value != StudentSubjectsUiState.Idle &&
+            (mutableSubjectsState.value as? StudentSubjectsUiState.Success)?.snapshotStatus?.offline != true
+        ) loadSubjects(context, storedOnly = true)
+        if (mutableScheduleState.value != StudentScheduleUiState.Idle &&
+            (mutableScheduleState.value as? StudentScheduleUiState.Success)?.snapshotStatus?.offline != true
+        ) loadSchedule(context, storedOnly = true)
+    }
 
     fun clear() {
         loadJob?.cancel()
@@ -128,27 +185,27 @@ class StudentDashboardViewModel @Inject constructor(
         subjectDetailJob = null
         subjectsJob?.cancel()
         subjectsJob = null
-        scheduleJob?.cancel()
-        scheduleJob = null
+        subjectsDisplayJob?.cancel()
+        subjectsDisplayJob = null
+        clearSchedule()
         clearGrades()
         clearAttendance()
         mutableState.value = StudentDashboardUiState.Idle
         mutableSubjectDetailState.value = StudentSubjectDetailUiState.Idle
         mutableSubjectsState.value = StudentSubjectsUiState.Idle
-        mutableScheduleState.value = StudentScheduleUiState.Idle
-        activeSchoolId = null
-        activeRole = null
+        activeContext = null
     }
 
     private fun prepareContext(context: MobileContext) {
-        if (activeSchoolId != context.schoolId || activeRole != context.role) clear()
-        activeSchoolId = context.schoolId
-        activeRole = context.role
+        if (activeContext != context) clear()
+        activeContext = context
     }
 
     fun clearSchedule() {
         scheduleJob?.cancel()
         scheduleJob = null
+        scheduleDisplayJob?.cancel()
+        scheduleDisplayJob = null
         mutableScheduleState.value = StudentScheduleUiState.Idle
     }
 
@@ -169,6 +226,10 @@ class StudentDashboardViewModel @Inject constructor(
         gradesJob?.cancel()
         if (context.role != MobileRole.STUDENT) {
             mutableGradesState.value = StudentGradesUiState.Idle
+            return
+        }
+        if (needsOnlineVerification()) {
+            mutableGradesState.value = StudentGradesUiState.NetworkUnavailable
             return
         }
         gradesJob = viewModelScope.launch {
@@ -203,6 +264,10 @@ class StudentDashboardViewModel @Inject constructor(
         attendanceJob?.cancel()
         if (context.role != MobileRole.STUDENT) {
             mutableAttendanceState.value = StudentAttendanceUiState.Idle
+            return
+        }
+        if (needsOnlineVerification()) {
+            mutableAttendanceState.value = StudentAttendanceUiState.NetworkUnavailable
             return
         }
         attendanceJob = viewModelScope.launch {
@@ -241,9 +306,13 @@ class StudentDashboardViewModel @Inject constructor(
         mutableSubjectDetailState.value = StudentSubjectDetailUiState.Idle
     }
 
-    fun loadSubjects(context: MobileContext) {
+    fun loadSubjects(context: MobileContext) = loadSubjects(context, storedOnly = needsOnlineVerification())
+
+    private fun loadSubjects(context: MobileContext, storedOnly: Boolean) {
         prepareContext(context)
         subjectsJob?.cancel()
+        subjectsDisplayJob?.cancel()
+        subjectsDisplayJob = null
         if (context.role != MobileRole.STUDENT) {
             mutableSubjectsState.value = StudentSubjectsUiState.Idle
             return
@@ -252,11 +321,31 @@ class StudentDashboardViewModel @Inject constructor(
             mutableSubjectsState.value = StudentSubjectsUiState.Loading
             try {
                 val coroutineContext = currentCoroutineContext()
-                loadStudentDashboard.loadSubjects(StudentDashboardContext(context.schoolId)).fold(
-                    onSuccess = { subjects ->
+                val request = StudentDashboardContext(context.schoolId)
+                val result = if (storedOnly) {
+                    loadStudentDashboard.readStoredSubjects(request)?.let { Result.success(it) }
+                        ?: Result.failure(StudentDashboardException(StudentDashboardFailure.NetworkUnavailable))
+                } else loadStudentDashboard.loadSubjectsSnapshot(request)
+                result.fold(
+                    onSuccess = { snapshot ->
                         coroutineContext.ensureActive()
-                        mutableSubjectsState.value = if (subjects.isEmpty()) StudentSubjectsUiState.Empty
-                        else StudentSubjectsUiState.Success(subjects)
+                        val status = snapshot.status
+                        val authorization = status.displayAuthorization
+                        mutableSubjectsState.value = when {
+                            (status.offline && authorization?.isValid() != true) ||
+                                (!status.offline && needsOnlineVerification()) -> {
+                                clearSubjectDetail()
+                                StudentSubjectsUiState.NetworkUnavailable
+                            }
+                            snapshot.value.isEmpty() -> StudentSubjectsUiState.Empty
+                            else -> StudentSubjectsUiState.Success(snapshot.value, status)
+                        }
+                        if (authorization != null && mutableSubjectsState.value is StudentSubjectsUiState.Success) {
+                            subjectsDisplayJob = viewModelScope.launch {
+                                authorization.awaitEnd()
+                                recheckOfflineSnapshotAccess()
+                            }
+                        }
                     },
                     onFailure = { failure ->
                         coroutineContext.ensureActive()
@@ -272,9 +361,13 @@ class StudentDashboardViewModel @Inject constructor(
         }
     }
 
-    fun loadSchedule(context: MobileContext) {
+    fun loadSchedule(context: MobileContext) = loadSchedule(context, storedOnly = needsOnlineVerification())
+
+    private fun loadSchedule(context: MobileContext, storedOnly: Boolean) {
         prepareContext(context)
         scheduleJob?.cancel()
+        scheduleDisplayJob?.cancel()
+        scheduleDisplayJob = null
         if (context.role != MobileRole.STUDENT) {
             mutableScheduleState.value = StudentScheduleUiState.Idle
             return
@@ -283,11 +376,28 @@ class StudentDashboardViewModel @Inject constructor(
             mutableScheduleState.value = StudentScheduleUiState.Loading
             try {
                 val coroutineContext = currentCoroutineContext()
-                loadStudentDashboard.loadSchedule(StudentDashboardContext(context.schoolId)).fold(
-                    onSuccess = { entries ->
+                val request = StudentDashboardContext(context.schoolId)
+                val result = if (storedOnly) {
+                    loadStudentDashboard.readStoredSchedule(request)?.let { Result.success(it) }
+                        ?: Result.failure(StudentDashboardException(StudentDashboardFailure.NetworkUnavailable))
+                } else loadStudentDashboard.loadScheduleSnapshot(request)
+                result.fold(
+                    onSuccess = { snapshot ->
                         coroutineContext.ensureActive()
-                        mutableScheduleState.value = if (entries.isEmpty()) StudentScheduleUiState.Empty
-                        else StudentScheduleUiState.Success(entries)
+                        val status = snapshot.status
+                        val authorization = status.displayAuthorization
+                        mutableScheduleState.value = when {
+                            (status.offline && authorization?.isValid() != true) ||
+                                (!status.offline && needsOnlineVerification()) -> StudentScheduleUiState.NetworkUnavailable
+                            snapshot.value.isEmpty() -> StudentScheduleUiState.Empty
+                            else -> StudentScheduleUiState.Success(snapshot.value, status)
+                        }
+                        if (authorization != null && mutableScheduleState.value is StudentScheduleUiState.Success) {
+                            scheduleDisplayJob = viewModelScope.launch {
+                                authorization.awaitEnd()
+                                recheckOfflineSnapshotAccess()
+                            }
+                        }
                     },
                     onFailure = { failure ->
                         coroutineContext.ensureActive()
@@ -303,10 +413,32 @@ class StudentDashboardViewModel @Inject constructor(
         }
     }
 
+    // A new frame after resuming must not rely on a timer suspended during device sleep.
+    fun recheckOfflineSnapshotAccess() {
+        discardOnlineStatesAfterNetworkLoss()
+        val subjects = mutableSubjectsState.value as? StudentSubjectsUiState.Success
+        if (subjects?.snapshotStatus?.offline == true && subjects.snapshotStatus.displayAuthorization?.isValid() != true) {
+            subjectsDisplayJob?.cancel()
+            subjectsDisplayJob = null
+            mutableSubjectsState.value = StudentSubjectsUiState.NetworkUnavailable
+            clearSubjectDetail()
+        }
+        val schedule = mutableScheduleState.value as? StudentScheduleUiState.Success
+        if (schedule?.snapshotStatus?.offline == true && schedule.snapshotStatus.displayAuthorization?.isValid() != true) {
+            scheduleDisplayJob?.cancel()
+            scheduleDisplayJob = null
+            mutableScheduleState.value = StudentScheduleUiState.NetworkUnavailable
+        }
+    }
+
     fun loadSubjectDetail(context: MobileContext, assignmentId: String) {
         prepareContext(context)
         clearSubjectDetail()
         if (context.role != MobileRole.STUDENT) return
+        if (needsOnlineVerification()) {
+            mutableSubjectDetailState.value = StudentSubjectDetailUiState.NetworkUnavailable
+            return
+        }
         subjectDetailJob = viewModelScope.launch {
             mutableSubjectDetailState.value = StudentSubjectDetailUiState.Loading
             try {
@@ -338,6 +470,10 @@ class StudentDashboardViewModel @Inject constructor(
             mutableState.value = StudentDashboardUiState.Idle
             return
         }
+        if (needsOnlineVerification()) {
+            mutableState.value = StudentDashboardUiState.NetworkUnavailable
+            return
+        }
         loadJob = viewModelScope.launch {
             mutableState.value = StudentDashboardUiState.Loading
             try {
@@ -367,6 +503,11 @@ class StudentDashboardViewModel @Inject constructor(
         prepareContext(context)
         if (context.role != MobileRole.STUDENT) {
             mutableState.value = StudentDashboardUiState.Idle
+            return
+        }
+        if (needsOnlineVerification()) {
+            loadJob?.cancel()
+            mutableState.value = StudentDashboardUiState.NetworkUnavailable
             return
         }
         if (loadJob?.isActive == true) return

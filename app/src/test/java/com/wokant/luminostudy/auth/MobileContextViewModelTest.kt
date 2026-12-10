@@ -9,7 +9,10 @@ import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.presentation.MobileContextUiState
 import com.wokant.luminostudy.auth.presentation.MobileContextViewModel
+import com.wokant.luminostudy.network.ConnectivityRestorationEvents
 import com.wokant.luminostudy.network.ApiFailure
+import com.wokant.luminostudy.offline.OfflineGrantCoordinator
+import com.wokant.luminostudy.offline.OfflinePersistenceUnavailableException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -49,6 +52,41 @@ class MobileContextViewModelTest {
         assertEquals(MobileContextUiState.Portal(profile, MobileContext("school-a", MobileRole.STUDENT)), viewModel.state.value)
         assertEquals(MobileContext("school-a", MobileRole.STUDENT), store.read(profile.id))
         assertEquals(0, repository.refreshCalls)
+    }
+
+    @Test
+    fun unavailableOfflineProtectionKeepsValidatedPortalAvailableOnline() = runTest(dispatcherRule.dispatcher) {
+        val profile = user(membership("school-a", MobileRole.STUDENT))
+        val selected = MobileContext("school-a", MobileRole.STUDENT)
+        val repository = FakeAuthRepository(profile)
+        val store = FakeMobileContextStore()
+        val restoration = ConnectivityRestorationEvents()
+        var clears = 0
+        val coordinator = object : OfflineGrantCoordinator {
+            override suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: MobileRole): Boolean {
+                throw OfflinePersistenceUnavailableException()
+            }
+
+            override fun clearContext() { clears++ }
+        }
+        val viewModel = MobileContextViewModel(
+            repository,
+            store,
+            connectivityRestorationEvents = restoration,
+            offlineGrantCoordinator = coordinator,
+        )
+        advanceUntilIdle()
+
+        assertEquals(MobileContextUiState.Portal(profile, selected), viewModel.state.value)
+        assertEquals(selected, store.read(profile.id))
+        assertEquals(1, clears)
+
+        restoration.onAvailable(networkKey = 15, isValidated = true)
+        advanceUntilIdle()
+
+        assertEquals(MobileContextUiState.Portal(profile, selected, connectivityRefreshRevision = 1), viewModel.state.value)
+        assertEquals(1, repository.refreshCalls)
+        assertEquals(2, clears)
     }
 
     @Test
@@ -195,6 +233,77 @@ class MobileContextViewModelTest {
 
         assertEquals(MobileContextUiState.Portal(profile, MobileContext("school-a", MobileRole.STUDENT)), viewModel.state.value)
         assertEquals(2, repository.refreshCalls)
+    }
+
+    @Test
+    fun connectivityRestorationRevalidatesAndKeepsOnlyStillAuthorizedContext() = runTest(dispatcherRule.dispatcher) {
+        val profile = user(membership("school-a", MobileRole.STUDENT))
+        val events = ConnectivityRestorationEvents()
+        events.initialize(currentNetworkKey = null, isValidated = false)
+        val repository = FakeAuthRepository(profile)
+        val store = FakeMobileContextStore().apply {
+            write(profile.id, MobileContext("school-a", MobileRole.STUDENT))
+        }
+        val viewModel = MobileContextViewModel(repository, store, connectivityRestorationEvents = events)
+        advanceUntilIdle()
+        assertEquals(0L, (viewModel.state.value as MobileContextUiState.Portal).connectivityRefreshRevision)
+
+        events.onAvailable(networkKey = 31, isValidated = false)
+        advanceUntilIdle()
+        assertEquals("The network must be validated before rechecking the session", 0, repository.refreshCalls)
+        events.onCapabilitiesChanged(networkKey = 31, isValidated = true)
+        advanceUntilIdle()
+
+        val portal = viewModel.state.value as MobileContextUiState.Portal
+        assertEquals("school-a" to MobileRole.STUDENT, portal.context.schoolId to portal.context.role)
+        assertEquals(1L, portal.connectivityRefreshRevision)
+        assertEquals(1, repository.refreshCalls)
+        assertEquals(MobileContext("school-a", MobileRole.STUDENT), store.read(profile.id))
+
+        val changedProfile = user(membership("school-b", MobileRole.STUDENT))
+        repository.refreshHandler = { changedProfile }
+        events.onLost(networkKey = 31)
+        events.onAvailable(networkKey = 31, isValidated = false)
+        events.onCapabilitiesChanged(networkKey = 31, isValidated = true)
+        advanceUntilIdle()
+
+        val changedPortal = viewModel.state.value as MobileContextUiState.Portal
+        assertEquals("A context absent from the refreshed profile must not remain selected", "school-b", changedPortal.context.schoolId)
+        assertEquals(MobileContext("school-b", MobileRole.STUDENT), store.read(profile.id))
+    }
+
+    @Test
+    fun recoveredSessionPublicationDoesNotRequestAnotherGrant() = runTest(dispatcherRule.dispatcher) {
+        val profile = user(membership("school-a", MobileRole.STUDENT))
+        val selected = MobileContext("school-a", MobileRole.STUDENT)
+        val repository = FakeAuthRepository(profile.copy(offlineOnly = true))
+        repository.refreshHandler = { profile.also { repository.session.value = it } }
+        val store = FakeMobileContextStore().apply { write(profile.id, selected) }
+        val events = ConnectivityRestorationEvents()
+        var issueCalls = 0
+        val coordinator = object : OfflineGrantCoordinator {
+            override suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: MobileRole): Boolean {
+                issueCalls++
+                return true
+            }
+
+            override fun clearContext() = Unit
+        }
+        val viewModel = MobileContextViewModel(
+            repository,
+            store,
+            connectivityRestorationEvents = events,
+            offlineGrantCoordinator = coordinator,
+        )
+        advanceUntilIdle()
+        assertEquals(0, issueCalls)
+
+        events.onAvailable(networkKey = 31, isValidated = true)
+        advanceUntilIdle()
+
+        assertEquals(1, issueCalls)
+        assertEquals(1, repository.refreshCalls)
+        assertEquals(MobileContextUiState.Portal(profile, selected, connectivityRefreshRevision = 1), viewModel.state.value)
     }
 
     @Test
