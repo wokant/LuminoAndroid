@@ -68,6 +68,7 @@ class BackendOfflineGrantCoordinator @Inject constructor(
         if (role != MobileRole.STUDENT) return false
         return try {
             revalidateCurrentGrant(userId, schoolId)
+            val authorizationGeneration = snapshotStore.captureWriteGeneration()
             val jwks = trust.refresh() ?: return false
             val deviceKey = deviceKeys.devicePublicJwk()
             val challengeResponse = api.challenge(
@@ -104,6 +105,7 @@ class BackendOfflineGrantCoordinator @Inject constructor(
                 expectedRole = role.name,
                 expectedDeviceThumbprint = deviceKey.thumbprint,
                 expectedModules = SUBJECTS_AND_SCHEDULE,
+                expectedGeneration = authorizationGeneration,
             )
             contextResolver.activate(userId, schoolId, role, accepted.context)
             currentGrant = CurrentGrant(userId, schoolId, accepted.grant.verified.claims.jti)

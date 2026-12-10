@@ -353,9 +353,11 @@ class SubjectsScheduleBackendOfflineIntegrationTest {
         val schedulePartition = OfflinePartition(context, OfflineModule.SCHEDULE)
         val now = System.currentTimeMillis() / 1000L
         mark(LiveSubjectsSchedulePhase.BEFORE_GRANT_ACCEPTANCE)
+        val generation = store.captureWriteGeneration()
         store.acceptAndStoreGrant(
             signer.issue(context, now),
             context,
+            generation,
         )
         assertTrue(store.activateFromStoredGrant(subjectsPartition))
         assertTrue(store.activateFromStoredGrant(schedulePartition))
@@ -610,7 +612,7 @@ class SubjectsScheduleBackendOfflineIntegrationTest {
             ?: "ls-sp02-05-${InstrumentationRegistry.getArguments().getString("runId")}.db"
         val db = Room.databaseBuilder(appContext, OfflinePersistenceDatabase::class.java, name)
             .allowMainThreadQueries().build()
-        return db to OfflineSnapshotStore(db, keys, time, OfflineGrantVerifier(source))
+        return db to OfflineSnapshotStore(db, keys, time, OfflineGrantVerifier(source), TestOfflineDenialMarker())
     }
 
     private fun fetchBridgeContext(base: String): JSONObject {
@@ -982,6 +984,7 @@ class SubjectsScheduleBackendOfflineIntegrationTest {
             return b64(mac.doFinal(canonicalPartition))
         }
         override fun deleteRecordKey(alias: String) { keys.remove(alias) }
+        override fun deleteAllRecordKeys() { keys.clear() }
         override fun deleteAllOfflineKeys() { keys.clear() }
     }
 

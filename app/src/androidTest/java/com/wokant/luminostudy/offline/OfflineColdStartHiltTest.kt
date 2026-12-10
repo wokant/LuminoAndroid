@@ -152,8 +152,9 @@ class OfflineColdStartHiltTest {
         assertTrue("Hardware-backed Keystore is required", keyStore.isDeviceKeyHardwareBacked())
         val selectedSigner = requireNotNull(signer)
         val now = System.currentTimeMillis()
+        val generation = snapshotStore.captureWriteGeneration()
         val jws = selectedSigner.issue(fixtureContext, now / 1000L)
-        snapshotStore.acceptAndStoreGrant(jws, fixtureContext)
+        snapshotStore.acceptAndStoreGrant(jws, fixtureContext, generation)
 
         val subjects = OfflinePartition(fixtureContext, OfflineModule.SUBJECTS)
         val schedule = OfflinePartition(fixtureContext, OfflineModule.SCHEDULE)
@@ -239,10 +240,11 @@ class OfflineColdStartHiltTest {
         val localSigner = SyntheticGrantSigner()
         val time = AndroidOfflineTimeSource(InstrumentationRegistry.getInstrumentation().targetContext)
         val source = OfflineTrustedJwksSource { TrustedOfflineJwks("androidTest-key-loss-v1", listOf(localSigner.jwk)) }
-        val localStore = OfflineSnapshotStore(database, keyStore, time, OfflineGrantVerifier(source))
+        val localStore = OfflineSnapshotStore(database, keyStore, time, OfflineGrantVerifier(source), TestOfflineDenialMarker())
         val context = ColdStartFixture.context(runId)
         val partition = OfflinePartition(context, OfflineModule.SUBJECTS)
-        localStore.acceptAndStoreGrant(localSigner.issue(context, System.currentTimeMillis() / 1000L), context)
+        val generation = localStore.captureWriteGeneration()
+        localStore.acceptAndStoreGrant(localSigner.issue(context, System.currentTimeMillis() / 1000L), context, generation)
         assertTrue(localStore.activateFromStoredGrant(partition))
         localStore.save(partition, OfflineAcademicSnapshotCodec.encodeSubjects(ColdStartFixture.subjects()), System.currentTimeMillis())
 
@@ -324,7 +326,7 @@ class OfflineColdStartHiltTest {
             keys: AndroidOfflineKeyStore,
             time: OfflineTimeSource,
             verifier: OfflineGrantVerifier,
-        ) = OfflineSnapshotStore(db, keys, time, verifier)
+        ) = OfflineSnapshotStore(db, keys, time, verifier, TestOfflineDenialMarker())
 
         @Provides
         @Singleton

@@ -14,6 +14,8 @@ import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.offline.OfflineContext
 import com.wokant.luminostudy.offline.OfflineGrantCoordinator
+import com.wokant.luminostudy.offline.OfflineGrantRejectedException
+import com.wokant.luminostudy.offline.issuedGrantStartWaitMillis
 import com.wokant.luminostudy.studentdashboard.data.StudentDashboardRemoteRepository
 import com.wokant.luminostudy.studentdashboard.data.remote.StudentDashboardApi
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
@@ -72,6 +74,25 @@ class SessionNetworkingTest {
 
     @After
     fun tearDown() = server.shutdown()
+
+    @Test
+    fun newlyIssuedGrantStartWaitCoversExactBoundaryWithoutChangingTime() {
+        val nbf = 1_800_000_001L
+        val expiry = nbf + 28_800L
+        assertEquals(0L, issuedGrantStartWaitMillis(nbf, expiry, nbf * 1000))
+        assertEquals(1L, issuedGrantStartWaitMillis(nbf, expiry, nbf * 1000 - 1))
+        assertEquals(500L, issuedGrantStartWaitMillis(nbf, expiry, nbf * 1000 - 500))
+        assertEquals(1000L, issuedGrantStartWaitMillis(nbf, expiry, nbf * 1000 - 1000))
+        assertThrows(OfflineGrantRejectedException::class.java) {
+            issuedGrantStartWaitMillis(nbf, expiry, nbf * 1000 - 1001)
+        }
+        assertThrows(OfflineGrantRejectedException::class.java) {
+            issuedGrantStartWaitMillis(nbf, expiry, expiry * 1000)
+        }
+        assertThrows(OfflineGrantRejectedException::class.java) {
+            issuedGrantStartWaitMillis(nbf, nbf, nbf * 1000 - 1)
+        }
+    }
 
     @Test
     fun concurrentExpiredRequestsShareOneRefreshAndStoreRotatedToken() {

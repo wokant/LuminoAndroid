@@ -29,11 +29,13 @@ import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentTeacherDto
 import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentTeacherUserDto
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -54,7 +56,10 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.file.Files
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.io.IOException
 import okhttp3.Protocol
 import okhttp3.Request
@@ -76,6 +81,7 @@ class OfflinePersistenceInstrumentedTest {
     private lateinit var provider: TestCryptoKeyProvider
     private lateinit var time: MutableOfflineTime
     private lateinit var store: OfflineSnapshotStore
+    private lateinit var marker: TestOfflineDenialMarker
     private lateinit var context: OfflineContext
     private lateinit var partition: OfflinePartition
     private lateinit var grantSigner: TestGrantSigner
@@ -88,11 +94,12 @@ class OfflinePersistenceInstrumentedTest {
             .build()
         provider = TestCryptoKeyProvider()
         time = MutableOfflineTime()
+        marker = TestOfflineDenialMarker()
         grantSigner = TestGrantSigner()
         val jwksSource = OfflineTrustedJwksSource {
             TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
         }
-        store = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(jwksSource))
+        store = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(jwksSource), marker)
         context = testContext()
         partition = OfflinePartition(context, OfflineModule.GRADES)
     }
@@ -126,6 +133,7 @@ class OfflinePersistenceInstrumentedTest {
     fun storedStudentGrantCanBeRecoveredAfterStoreRecreationAndFailsClosedWhenMissingOrExpired() = runBlocking {
         val modules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
         val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val generation = store.captureWriteGeneration()
         val signed = grantSigner.issueForModules(context, modules, time.wallClockMillis() / 1000)
         store.acceptAndStoreIssuedGrant(
             compactJws = signed,
@@ -135,11 +143,12 @@ class OfflinePersistenceInstrumentedTest {
             expectedRole = context.role,
             expectedDeviceThumbprint = context.deviceThumbprint,
             expectedModules = modules,
+            expectedGeneration = generation,
         )
 
         val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(OfflineTrustedJwksSource {
             TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
-        }))
+        }), marker)
         val restored = reopened.restoreSingleStoredGrant()
         assertEquals(context, restored?.context)
         assertTrue(reopened.activateFromStoredGrant(OfflinePartition(context, OfflineModule.SUBJECTS)))
@@ -152,7 +161,8 @@ class OfflinePersistenceInstrumentedTest {
         assertTrue(denyMarker.nonce.isEmpty())
         assertTrue(denyMarker.ciphertext.isEmpty())
 
-        store.acceptAndStoreIssuedGrant(
+        val renewedGeneration = reopened.captureWriteGeneration()
+        reopened.acceptAndStoreIssuedGrant(
             compactJws = grantSigner.issueForModules(context, modules, time.wallClockMillis() / 1000),
             trustedJwks = jwks,
             expectedUserId = context.userId,
@@ -160,15 +170,382 @@ class OfflinePersistenceInstrumentedTest {
             expectedRole = context.role,
             expectedDeviceThumbprint = context.deviceThumbprint,
             expectedModules = modules,
+            expectedGeneration = renewedGeneration,
         )
         time.advance(8 * 60 * 60 * 1000L)
+        assertNull(reopened.restoreSingleStoredGrant())
+    }
+
+    @Test
+    fun freshlyIssuedGrantIsNeverPersistedBeforeExactStart() = runBlocking {
+        val modules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val issuedAt = time.wallClockMillis() / 1000 + 1
+        val generation = store.captureWriteGeneration()
+        val signed = grantSigner.issueForModules(context, modules, issuedAt)
+        val acceptance = async(start = CoroutineStart.UNDISPATCHED) {
+            store.acceptAndStoreIssuedGrant(signed, jwks, context.userId, context.institutionId,
+                context.role, context.deviceThumbprint, modules, generation)
+        }
+        assertFalse(acceptance.isCompleted)
+        assertTrue(database.grants().all().isEmpty())
+        time.advance(1000)
+        val accepted = acceptance.await()
+        assertEquals(context, accepted.context)
+        assertEquals(issuedAt + 28_800, accepted.grant.verified.claims.expiresAtEpochSeconds)
+        assertEquals(1, database.grants().all().size)
+    }
+
+    @Test
+    fun durableAuthorizationDenialDuringGrantStartWaitPreventsPersistence() = runBlocking {
+        val modules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val generation = store.captureWriteGeneration()
+        val signed = grantSigner.issueForModules(context, modules, time.wallClockMillis() / 1000 + 1)
+        val acceptance = async(start = CoroutineStart.UNDISPATCHED) {
+            runCatching {
+                store.acceptAndStoreIssuedGrant(signed, jwks, context.userId, context.institutionId,
+                    context.role, context.deviceThumbprint, modules, generation)
+            }
+        }
+        assertFalse(acceptance.isCompleted)
+        store.blockAfterUnauthorizedDurably()
+        time.advance(1000)
+        assertTrue(acceptance.await().exceptionOrNull() is OfflineGrantRejectedException)
+        assertEquals("lumino-offline-authorization-blocked-v1", database.grants().all().single().opaqueContextKey)
         assertNull(store.restoreSingleStoredGrant())
+    }
+
+    @Test
+    fun wallClockAdvanceWithoutMonotonicProgressCannotAcceptGrant() = runBlocking {
+        val modules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val generation = store.captureWriteGeneration()
+        val signed = grantSigner.issueForModules(context, modules, time.wallClockMillis() / 1000 + 1)
+        val acceptance = async(start = CoroutineStart.UNDISPATCHED) {
+            runCatching {
+                store.acceptAndStoreIssuedGrant(signed, jwks, context.userId, context.institutionId,
+                    context.role, context.deviceThumbprint, modules, generation)
+            }
+        }
+        time.wall += 1000
+        time.elapsed += 999
+        assertTrue(acceptance.await().exceptionOrNull() is OfflineGrantRejectedException)
+        assertTrue(database.grants().all().isEmpty())
+    }
+
+    @Test
+    fun bootChangeDuringGrantStartWaitCannotAcceptGrant() = runBlocking {
+        val modules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val generation = store.captureWriteGeneration()
+        val signed = grantSigner.issueForModules(context, modules, time.wallClockMillis() / 1000 + 1)
+        val acceptance = async(start = CoroutineStart.UNDISPATCHED) {
+            runCatching {
+                store.acceptAndStoreIssuedGrant(signed, jwks, context.userId, context.institutionId,
+                    context.role, context.deviceThumbprint, modules, generation)
+            }
+        }
+        time.advance(1000)
+        time.boot++
+        assertTrue(acceptance.await().exceptionOrNull() is OfflineGrantRejectedException)
+        assertTrue(database.grants().all().isEmpty())
+    }
+
+    @Test
+    fun contextInvalidationSerializesWithGrantWriteAndStaysDurable() = runBlocking {
+        val modules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val previousGeneration = store.captureWriteGeneration()
+        val signed = grantSigner.issueForModules(context, modules, time.wallClockMillis() / 1000)
+        val writing = CompletableDeferred<Unit>()
+        val finishWrite = CountDownLatch(1)
+        provider.beforeEncryption = {
+            writing.complete(Unit)
+            check(finishWrite.await(4, TimeUnit.SECONDS))
+        }
+        val acceptance = async(Dispatchers.IO) {
+            store.acceptAndStoreIssuedGrant(signed, jwks, context.userId, context.institutionId,
+                context.role, context.deviceThumbprint, modules, previousGeneration)
+        }
+        try {
+            withTimeout(4_000) { writing.await() }
+            val invalidation = async(start = CoroutineStart.UNDISPATCHED) { store.blockAfterContextChange() }
+            assertFalse(invalidation.isCompleted)
+            finishWrite.countDown()
+            acceptance.await()
+            invalidation.await()
+        } finally {
+            finishWrite.countDown()
+            provider.beforeEncryption = null
+        }
+        val staleAcceptance = runCatching {
+            store.acceptAndStoreIssuedGrant(signed, jwks, context.userId, context.institutionId,
+                context.role, context.deviceThumbprint, modules, previousGeneration)
+        }
+        assertTrue(staleAcceptance.exceptionOrNull() is OfflineGrantRejectedException)
+        assertNotNull(database.grants().find("lumino-offline-authorization-blocked-v1"))
+        assertFalse(store.activateFromStoredGrant(OfflinePartition(context, OfflineModule.SUBJECTS)))
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(OfflineTrustedJwksSource { jwks }), marker)
+        assertNull(reopened.restoreSingleStoredGrant())
+    }
+
+    @Test
+    fun grantResponseArrivingAfterDurableInvalidationCannotClearMarker() = runBlocking {
+        val response = CompletableDeferred<String>()
+        val requestStarted = CompletableDeferred<Unit>()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            val generationAtRequest = store.captureWriteGeneration()
+            requestStarted.complete(Unit)
+            val signed = response.await()
+            runCatching { store.acceptAndStoreGrant(signed, context, generationAtRequest) }
+        }
+        requestStarted.await()
+        val signed = grantSigner.issue(context, partition.module, time.wallClockMillis() / 1000)
+        store.blockAfterUnauthorizedDurably()
+        val markerBeforeResponse = database.grants().all().single()
+        response.complete(signed)
+
+        assertTrue(result.await().exceptionOrNull() is OfflineGrantRejectedException)
+        val markerAfterResponse = database.grants().all().single()
+        assertEquals("lumino-offline-authorization-blocked-v1", markerBeforeResponse.opaqueContextKey)
+        assertEquals(markerBeforeResponse.opaqueContextKey, markerAfterResponse.opaqueContextKey)
+        assertTrue(markerAfterResponse.ciphertext.isEmpty())
+        assertFalse(store.activateFromStoredGrant(partition))
+        val source = OfflineTrustedJwksSource { TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk)) }
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(source), marker)
+        assertNull(reopened.restoreStoredGrant(context))
+    }
+
+    @Test
+    fun failedMarkerWriteDestroysRecordKeysAndPreventsRestore() = runBlocking {
+        val modules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val generation = store.captureWriteGeneration()
+        val signed = grantSigner.issueForModules(context, modules, time.wallClockMillis() / 1000)
+        store.acceptAndStoreIssuedGrant(signed, jwks, context.userId, context.institutionId,
+            context.role, context.deviceThumbprint, modules, generation)
+        val subjects = OfflinePartition(context, OfflineModule.SUBJECTS)
+        store.activateAfterVerifiedContext(subjects)
+        store.save(subjects, "SYNTHETIC_AUTHORIZED_SUBJECTS".toByteArray(), time.wallClockMillis())
+        assertEquals(context, store.restoreSingleStoredGrant()?.context)
+        val grantRow = database.grants().all().single()
+        val snapshotRow = database.envelopes().all().single()
+        assertTrue(provider.containsKey(grantRow.keyAlias))
+        assertTrue(provider.containsKey(snapshotRow.keyAlias))
+
+        marker.failWrites = true
+        rejectMarkerWrites()
+        val failure = runCatching { store.blockAfterUnauthorizedDurably() }.exceptionOrNull()
+        assertTrue(failure is OfflinePersistenceUnavailableException)
+        assertFalse(provider.containsKey(grantRow.keyAlias))
+        assertFalse(provider.containsKey(snapshotRow.keyAlias))
+        assertFalse(provider.deletedAllOfflineKeys)
+        assertFalse(marker.isPresent())
+        assertArrayEquals(grantRow.ciphertext, database.grants().all().single().ciphertext)
+        assertArrayEquals(snapshotRow.ciphertext, database.envelopes().all().single().ciphertext)
+
+        // Model a fresh store after the database becomes writable again.
+        database.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_block_marker")
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(OfflineTrustedJwksSource { jwks }), marker)
+        assertNull(reopened.restoreSingleStoredGrant())
+        assertFalse(reopened.activateFromStoredGrant(subjects))
+        assertNull(reopened.read(subjects))
+    }
+
+    @Test
+    fun independentDenialSurvivesRoomAndKeyFailureAcrossStoreRecreation() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val directory = Files.createTempDirectory(app.cacheDir.toPath(), "offline-denial-test-").toFile()
+        val independentMarker = FileOfflineDenialMarker(directory)
+        val source = OfflineTrustedJwksSource { TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk)) }
+        store = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(source), independentMarker)
+
+        try {
+            acceptGrant(context, partition.module)
+            store.activateAfterVerifiedContext(partition)
+            store.save(partition, "SYNTHETIC_AUTHORIZED_GRADES".toByteArray(), time.wallClockMillis())
+            val grantAlias = database.grants().all().single().keyAlias
+            rejectMarkerWrites()
+            provider.failRecordKeyDeletion = true
+
+            val failure = runCatching { store.blockAfterContextChange() }.exceptionOrNull()
+            assertTrue(failure is OfflinePersistenceUnavailableException)
+            val restore = runCatching { store.activateAfterVerifiedContext(partition) }.exceptionOrNull()
+            assertTrue(restore is OfflinePersistenceUnavailableException)
+            val acceptance = runCatching { acceptGrant(context, partition.module) }.exceptionOrNull()
+            assertTrue(acceptance is OfflinePersistenceUnavailableException)
+            assertNull(store.read(partition))
+            assertFalse(provider.deletedAllOfflineKeys)
+            assertTrue(provider.containsKey(grantAlias))
+            assertNull(database.grants().find("lumino-offline-authorization-blocked-v1"))
+
+            val reopened = OfflineSnapshotStore(
+                database, provider, time, OfflineGrantVerifier(source), FileOfflineDenialMarker(directory),
+            )
+            assertNull(reopened.restoreStoredGrant(context))
+            assertFalse(reopened.activateFromStoredGrant(partition))
+            assertNull(reopened.read(partition))
+        } finally {
+            provider.failRecordKeyDeletion = false
+            database.openHelper.writableDatabase.execSQL("DROP TRIGGER IF EXISTS reject_block_marker")
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun roomDenialRemainsWhenIndependentMarkerCannotBeWritten() = runBlocking {
+        acceptGrant(context, partition.module)
+        val grantAlias = database.grants().all().single().keyAlias
+        marker.failWrites = true
+        val failure = runCatching { store.blockAfterContextChange() }.exceptionOrNull()
+        assertTrue(failure is OfflinePersistenceUnavailableException)
+        assertTrue(provider.containsKey(grantAlias))
+        assertFalse(marker.isPresent())
+        assertNotNull(database.grants().find("lumino-offline-authorization-blocked-v1"))
+        val source = OfflineTrustedJwksSource { TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk)) }
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(source), TestOfflineDenialMarker())
+        assertNull(reopened.restoreStoredGrant(context))
+    }
+
+    @Test
+    fun denialMarkerCannotBeClearedByFailedGrantCommit() = runBlocking {
+        acceptGrant(context, partition.module)
+        store.blockAfterUnauthorizedDurably()
+        database.openHelper.writableDatabase.execSQL(
+            """
+            CREATE TRIGGER reject_new_grant BEFORE INSERT ON offline_grants
+            WHEN NEW.opaqueContextKey <> 'lumino-offline-authorization-blocked-v1'
+            BEGIN SELECT RAISE(ABORT, 'synthetic grant write failure'); END
+            """.trimIndent(),
+        )
+        assertTrue(runCatching { acceptGrant(context, partition.module) }.isFailure)
+        assertTrue(marker.isPresent())
+        assertNull(store.restoreStoredGrant(context))
+        database.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_new_grant")
+
+        acceptGrant(context, partition.module)
+        assertFalse(marker.isPresent())
+        assertNotNull(store.restoreStoredGrant(context))
+    }
+
+    @Test
+    fun failedIndependentClearAfterGrantCommitRestoresDurableDenial() = runBlocking {
+        acceptGrant(context, partition.module)
+        store.blockAfterUnauthorizedDurably()
+        marker.failClearAfterRemoval = true
+        val failure = runCatching { acceptGrant(context, partition.module) }.exceptionOrNull()
+        assertTrue(failure is OfflinePersistenceUnavailableException)
+        assertTrue(marker.isPresent())
+        assertNotNull(database.grants().find("lumino-offline-authorization-blocked-v1"))
+        val source = OfflineTrustedJwksSource { TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk)) }
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(source), marker)
+        assertNull(reopened.restoreStoredGrant(context))
+    }
+
+    @Test
+    fun unreadableIndependentMarkerDeniesRestoreAndAnAlreadyActiveRead() = runBlocking {
+        acceptGrant(context, partition.module)
+        store.activateAfterVerifiedContext(partition)
+        store.save(partition, "SYNTHETIC_AUTHORIZED_GRADES".toByteArray(), time.wallClockMillis())
+        marker.failReads = true
+        assertNull(store.read(partition))
+        marker.failReads = false
+        assertTrue(marker.isPresent())
+        assertNotNull(database.grants().find("lumino-offline-authorization-blocked-v1"))
+        val source = OfflineTrustedJwksSource { TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk)) }
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(source), marker)
+        assertNull(reopened.restoreStoredGrant(context))
+        assertFalse(reopened.activateFromStoredGrant(partition))
+    }
+
+    @Test
+    fun failedRoomReadTriggersKeyFallbackBeforeRestoreCanReopen() = runBlocking {
+        acceptGrant(context, partition.module)
+        val grantAlias = database.grants().all().single().keyAlias
+        val sqlite = database.openHelper.writableDatabase
+        sqlite.execSQL("ALTER TABLE offline_grants RENAME TO suspended_offline_grants")
+        try {
+            assertNull(store.restoreStoredGrant(context))
+            assertTrue(marker.isPresent())
+            assertFalse(provider.containsKey(grantAlias))
+            assertFalse(provider.deletedAllOfflineKeys)
+        } finally {
+            sqlite.execSQL("ALTER TABLE suspended_offline_grants RENAME TO offline_grants")
+        }
+        val source = OfflineTrustedJwksSource { TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk)) }
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(source), marker)
+        assertEquals(grantAlias, database.grants().all().single().keyAlias)
+        assertNull(reopened.restoreStoredGrant(context))
+    }
+
+    @Test
+    fun failedPurgePersistsDenialEvenAfterRoomReadRecovers() = runBlocking {
+        acceptGrant(context, partition.module)
+        val grantAlias = database.grants().all().single().keyAlias
+        val sqlite = database.openHelper.writableDatabase
+        sqlite.execSQL("ALTER TABLE offline_envelopes RENAME TO suspended_offline_envelopes")
+        try {
+            val failure = runCatching { store.purgeExpired() }.exceptionOrNull()
+            assertTrue(failure is OfflinePersistenceUnavailableException)
+        } finally {
+            sqlite.execSQL("ALTER TABLE suspended_offline_envelopes RENAME TO offline_envelopes")
+        }
+        assertTrue(marker.isPresent())
+        assertNotNull(database.grants().find("lumino-offline-authorization-blocked-v1"))
+        assertTrue(provider.containsKey(grantAlias))
+        val source = OfflineTrustedJwksSource { TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk)) }
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(source), TestOfflineDenialMarker())
+        assertNull(reopened.restoreStoredGrant(context))
+    }
+
+    @Test
+    fun failedKeyInvalidationDuringRestoreDurablyBlocksAnOtherwiseValidGrant() = runBlocking {
+        acceptGrant(context, partition.module)
+        val corrupt = database.grants().all().single()
+        val otherContext = context.copy(studentId = UUID.randomUUID().toString())
+        acceptGrant(otherContext, partition.module)
+        assertNotNull(store.restoreStoredGrant(otherContext))
+        database.grants().upsert(corrupt.copy(ciphertext = ByteArray(corrupt.ciphertext.size)))
+        provider.failRecordKeyDeletion = true
+        try {
+            assertNull(store.restoreStoredGrant(context))
+            assertTrue(marker.isPresent())
+            assertNotNull(database.grants().find("lumino-offline-authorization-blocked-v1"))
+        } finally {
+            provider.failRecordKeyDeletion = false
+        }
+        val source = OfflineTrustedJwksSource { TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk)) }
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(source), marker)
+        assertNull(reopened.restoreStoredGrant(otherContext))
+    }
+
+    @Test
+    fun issuedGrantRejectsFutureBeyondOneSecondOrWrongContext() = runBlocking {
+        val modules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val issuedAt = time.wallClockMillis() / 1000 + 1
+        val generation = store.captureWriteGeneration()
+        val signed = grantSigner.issueForModules(context, modules, issuedAt)
+        val mismatch = runCatching {
+            store.acceptAndStoreIssuedGrant(signed, jwks, UUID.randomUUID().toString(), context.institutionId,
+                context.role, context.deviceThumbprint, modules, generation)
+        }
+        assertTrue(mismatch.exceptionOrNull() is OfflineGrantRejectedException)
+        time.advance(-1)
+        val beyondLimit = runCatching {
+            store.acceptAndStoreIssuedGrant(signed, jwks, context.userId, context.institutionId,
+                context.role, context.deviceThumbprint, modules, generation)
+        }
+        assertTrue(beyondLimit.exceptionOrNull() is OfflineGrantRejectedException)
+        assertTrue(database.grants().all().isEmpty())
     }
 
     @Test
     fun authenticatorPersistsDenyMarkerBeforeTransientRefreshCanReturn() = runBlocking {
         val modules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
         val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val generation = store.captureWriteGeneration()
         store.acceptAndStoreIssuedGrant(
             compactJws = grantSigner.issueForModules(context, modules, time.wallClockMillis() / 1000),
             trustedJwks = jwks,
@@ -177,6 +554,7 @@ class OfflinePersistenceInstrumentedTest {
             expectedRole = context.role,
             expectedDeviceThumbprint = context.deviceThumbprint,
             expectedModules = modules,
+            expectedGeneration = generation,
         )
         val partition = OfflinePartition(context, OfflineModule.SUBJECTS)
         store.activateAfterVerifiedContext(partition)
@@ -203,11 +581,11 @@ class OfflinePersistenceInstrumentedTest {
             SessionAuthenticator(tokenManager, store).authenticate(null, response)
         }
 
-        val marker = database.grants().find("lumino-offline-authorization-blocked-v1")
-        assertNotNull(marker)
+        val denyRow = database.grants().find("lumino-offline-authorization-blocked-v1")
+        assertNotNull(denyRow)
         val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(OfflineTrustedJwksSource {
             TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
-        }))
+        }), marker)
         assertNull(reopened.restoreSingleStoredGrant())
         assertFalse(reopened.activateFromStoredGrant(partition))
     }
@@ -228,7 +606,7 @@ class OfflinePersistenceInstrumentedTest {
         assertNotNull(database.grants().find("lumino-offline-authorization-blocked-v1"))
         val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(OfflineTrustedJwksSource {
             TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
-        }))
+        }), marker)
         assertNull(reopened.restoreSingleStoredGrant())
         assertFalse(reopened.activateFromStoredGrant(partition))
     }
@@ -386,10 +764,10 @@ class OfflinePersistenceInstrumentedTest {
         store.activateAfterVerifiedContext(partition)
         store.save(partition, "AUTHORIZED_CANARY".toByteArray(), time.wallClockMillis())
 
-        store.blockAfterUnauthorized()
+        store.blockAfterUnauthorizedDurably()
         assertNull(store.read(partition))
         assertNull(store.read(partition))
-        assertNotNull(store.restoreStoredGrant(context))
+        assertNull(store.restoreStoredGrant(context))
         assertThrows(OfflineGrantRejectedException::class.java) {
             runBlocking { store.activateAfterVerifiedContext(partition) }
         }
@@ -498,8 +876,8 @@ class OfflinePersistenceInstrumentedTest {
                     }
                 }
             }
-            start.complete(Unit)
             store.blockAfterContextChange()
+            start.complete(Unit)
             operations.awaitAll()
         }
         assertTrue(writes.all { it.isFailure })
@@ -526,11 +904,13 @@ class OfflinePersistenceInstrumentedTest {
             sourceKeys,
             time,
             OfflineGrantVerifier(trustedSource),
+            TestOfflineDenialMarker(),
         )
         var restoredDatabase: OfflinePersistenceDatabase? = null
         try {
+            val generation = sourceStore.captureWriteGeneration()
             val grant = sourceSigner.issue(context, partition.module, time.wallClockMillis() / 1000)
-            sourceStore.acceptAndStoreGrant(grant, context)
+            sourceStore.acceptAndStoreGrant(grant, context, generation)
             sourceStore.activateAfterVerifiedContext(partition)
             sourceStore.save(partition, "RESTORE_CANARY".toByteArray(), time.wallClockMillis())
             sourceDatabase.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").close()
@@ -544,6 +924,7 @@ class OfflinePersistenceInstrumentedTest {
                 TestCryptoKeyProvider(),
                 time,
                 OfflineGrantVerifier(trustedSource),
+                TestOfflineDenialMarker(),
             )
 
             assertNull(storeWithoutDeviceKeys.restoreStoredGrant(context))
@@ -570,11 +951,12 @@ class OfflinePersistenceInstrumentedTest {
         }
         val keys = TestCryptoKeyProvider()
         val initialDatabase = Room.databaseBuilder(app, OfflinePersistenceDatabase::class.java, databaseName).build()
-        val initialStore = OfflineSnapshotStore(initialDatabase, keys, time, OfflineGrantVerifier(trustedSource))
+        val initialStore = OfflineSnapshotStore(initialDatabase, keys, time, OfflineGrantVerifier(trustedSource), marker)
         var corruptedDatabase: OfflinePersistenceDatabase? = null
         try {
+            val generation = initialStore.captureWriteGeneration()
             val grant = signer.issue(context, partition.module, time.wallClockMillis() / 1000)
-            initialStore.acceptAndStoreGrant(grant, context)
+            initialStore.acceptAndStoreGrant(grant, context, generation)
             initialStore.activateAfterVerifiedContext(partition)
             initialStore.save(partition, "DB_CORRUPTION_CANARY".toByteArray(), time.wallClockMillis())
             initialDatabase.close()
@@ -588,7 +970,7 @@ class OfflinePersistenceInstrumentedTest {
             File("${databaseFile.path}-wal").delete()
             File("${databaseFile.path}-shm").delete()
             corruptedDatabase = Room.databaseBuilder(app, OfflinePersistenceDatabase::class.java, databaseName).build()
-            val corruptedStore = OfflineSnapshotStore(corruptedDatabase, keys, time, OfflineGrantVerifier(trustedSource))
+            val corruptedStore = OfflineSnapshotStore(corruptedDatabase, keys, time, OfflineGrantVerifier(trustedSource), marker)
 
             val purge = runCatching { corruptedStore.purgeExpired() }
             assertTrue(purge.isSuccess || purge.exceptionOrNull() is OfflinePersistenceUnavailableException)
@@ -647,23 +1029,24 @@ class OfflinePersistenceInstrumentedTest {
     fun malformedSignatureUnknownKeyAndOverlongLeaseAreRejected() = runBlocking {
         val signer = grantSigner
         val issuedAt = time.wallClockMillis() / 1000
+        val generation = store.captureWriteGeneration()
         val valid = signer.issue(context, partition.module, issuedAt)
         val altered = valid.dropLast(1) + if (valid.last() == 'A') 'B' else 'A'
         assertThrows(OfflineGrantRejectedException::class.java) {
-            runBlocking { store.acceptAndStoreGrant(altered, context) }
+            runBlocking { store.acceptAndStoreGrant(altered, context, generation) }
         }
         val untrustedSigner = TestGrantSigner()
         val selfSigned = untrustedSigner.issue(context, partition.module, issuedAt)
         assertThrows(OfflineGrantRejectedException::class.java) {
-            runBlocking { store.acceptAndStoreGrant(selfSigned, context) }
+            runBlocking { store.acceptAndStoreGrant(selfSigned, context, generation) }
         }
         val extended = signer.issue(context, partition.module, issuedAt, durationSeconds = 8 * 60 * 60 + 1L)
         assertThrows(OfflineGrantRejectedException::class.java) {
-            runBlocking { store.acceptAndStoreGrant(extended, context) }
+            runBlocking { store.acceptAndStoreGrant(extended, context, generation) }
         }
         val otherContext = context.copy(institutionId = "123e4567-e89b-42d3-a456-426614174099")
         assertThrows(OfflineGrantRejectedException::class.java) {
-            runBlocking { store.acceptAndStoreGrant(valid, otherContext) }
+            runBlocking { store.acceptAndStoreGrant(valid, otherContext, generation) }
         }
         val disabledVerifier = OfflineGrantVerifier(OfflineTrustedJwksSource { null })
         assertThrows(OfflineGrantRejectedException::class.java) {
@@ -673,8 +1056,19 @@ class OfflinePersistenceInstrumentedTest {
     }
 
     private suspend fun acceptGrant(expected: OfflineContext, module: OfflineModule): AcceptedOfflineGrant {
+        val generation = store.captureWriteGeneration()
         val compact = grantSigner.issue(expected, module, time.wallClockMillis() / 1000)
-        return store.acceptAndStoreGrant(compact, expected)
+        return store.acceptAndStoreGrant(compact, expected, generation)
+    }
+
+    private fun rejectMarkerWrites() {
+        database.openHelper.writableDatabase.execSQL(
+            """
+            CREATE TRIGGER reject_block_marker BEFORE INSERT ON offline_grants
+            WHEN NEW.opaqueContextKey = 'lumino-offline-authorization-blocked-v1'
+            BEGIN SELECT RAISE(ABORT, 'synthetic marker write failure'); END
+            """.trimIndent(),
+        )
     }
 
     private fun testContext() = OfflineContext(
@@ -752,8 +1146,12 @@ class OfflinePersistenceInstrumentedTest {
         private val aesKeys = mutableMapOf<String, ByteArray>()
         private val indexKey = ByteArray(32) { 0x61 }
         var failRecordKeyDeletion = false
+        var beforeEncryption: (() -> Unit)? = null
+        var deletedAllOfflineKeys = false
+            private set
         fun loseKeyForTest(alias: String) { aesKeys.remove(alias) }
         override fun encryptNewRecord(plainText: ByteArray, aad: ByteArray): Pair<String, OfflineCiphertext> {
+            beforeEncryption?.invoke()
             val alias = "test-${UUID.randomUUID()}"
             val key = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
             aesKeys[alias] = key
@@ -778,7 +1176,14 @@ class OfflinePersistenceInstrumentedTest {
             if (failRecordKeyDeletion) throw OfflinePersistenceUnavailableException()
             aesKeys.remove(alias)
         }
-        override fun deleteAllOfflineKeys() { aesKeys.clear() }
+        override fun deleteAllRecordKeys() {
+            if (failRecordKeyDeletion) throw OfflinePersistenceUnavailableException()
+            aesKeys.clear()
+        }
+        override fun deleteAllOfflineKeys() {
+            deletedAllOfflineKeys = true
+            aesKeys.clear()
+        }
         fun containsKey(alias: String) = aesKeys.containsKey(alias)
     }
 
@@ -876,5 +1281,27 @@ class OfflinePersistenceInstrumentedTest {
             return ByteArray(32 - bytes.size) + bytes
         }
         fun b64(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+    }
+}
+
+internal class TestOfflineDenialMarker : OfflineDenialMarker {
+    private var blocked = false
+    var failWrites = false
+    var failReads = false
+    var failClearAfterRemoval = false
+
+    override fun isPresent(): Boolean {
+        if (failReads) throw IOException("Synthetic denial read failure")
+        return blocked
+    }
+
+    override fun block() {
+        if (failWrites) throw IOException("Synthetic denial write failure")
+        blocked = true
+    }
+
+    override fun clear() {
+        blocked = false
+        if (failClearAfterRemoval) throw IOException("Synthetic denial clear failure")
     }
 }

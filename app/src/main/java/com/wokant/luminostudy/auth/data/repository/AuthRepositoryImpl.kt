@@ -349,7 +349,7 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     private suspend fun blockAndInvalidateOfflineData() {
-        offlineSnapshotStore?.blockAfterUnauthorized()
+        offlineSnapshotStore?.blockAfterUnauthorizedDurably()
         offlineSnapshotStore?.invalidateAll()
     }
 

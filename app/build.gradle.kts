@@ -24,6 +24,14 @@ val isolatedPhysicalTestPackage = providers.gradleProperty("luminoSp02IsolatedPh
 val isolatedPhysicalTestApplicationIdSuffix = providers.gradleProperty("luminoSp02PhysicalApplicationIdSuffix")
     .orElse("")
     .get()
+val isolatedPhysicalLiveRunner = providers.gradleProperty("luminoSp02PhysicalLiveRunner")
+    .map(String::toBooleanStrict)
+    .orElse(false)
+    .get()
+
+require(!isolatedPhysicalLiveRunner || isolatedPhysicalTestPackage) {
+    "luminoSp02PhysicalLiveRunner=true requires the isolated synthetic package."
+}
 
 if (isolatedPhysicalTestPackage) {
     val packageVariantTasks = setOf("assembleDevDebug", "assembleDevDebugAndroidTest")
@@ -61,7 +69,8 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        testInstrumentationRunner = if (isolatedPhysicalTestPackage) {
+        // Focal instrumentation must not start the Application that purges the installed Room database.
+        testInstrumentationRunner = if (isolatedPhysicalLiveRunner) {
             "androidx.test.runner.AndroidJUnitRunner"
         } else {
             "com.wokant.luminostudy.LuminoHiltTestRunner"

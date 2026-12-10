@@ -202,12 +202,13 @@ class MobileContextViewModel @Inject constructor(
         }
         val requestGeneration = generation.incrementAndGet()
         selectionJob?.cancel()
-        offlineSnapshotStore?.blockAfterContextChange()
         offlineGrantCoordinator.clearContext()
         contextStore.clear()
         mutableState.value = MobileContextUiState.Loading
         selectionJob = viewModelScope.launch {
             try {
+                offlineSnapshotStore?.blockAfterContextChange()
+                if (generation.get() != requestGeneration) return@launch
                 val freshUser = authRepository.refreshProfile()
                 if (generation.get() != requestGeneration || currentUserId != freshUser.id) return@launch
                 currentUserId = freshUser.id
@@ -280,7 +281,6 @@ class MobileContextViewModel @Inject constructor(
         val selected = user.id to context
         val changed = lastChosenContext != null && lastChosenContext != selected
         if (changed) {
-            offlineSnapshotStore?.blockAfterContextChange()
             offlineGrantCoordinator.clearContext()
         }
         selectionJob = viewModelScope.launch {
