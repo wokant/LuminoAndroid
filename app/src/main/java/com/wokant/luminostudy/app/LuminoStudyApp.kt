@@ -1,5 +1,6 @@
 package com.wokant.luminostudy.app
 
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -7,10 +8,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.wokant.luminostudy.auth.presentation.ConnectionRequiredScreen
 import com.wokant.luminostudy.auth.presentation.ContextUnavailableScreen
 import com.wokant.luminostudy.auth.presentation.InstitutionSelectionScreen
 import com.wokant.luminostudy.auth.presentation.LoginScreen
@@ -44,6 +47,7 @@ fun LuminoStudyApp(
 
     val destination = when {
         !splashDurationElapsed || !loginState.isInitialized -> Route.SPLASH
+        loginState.requiresOnlineVerification -> Route.CONNECTION_REQUIRED
         user == null -> Route.LOGIN
         contextState is MobileContextUiState.Loading || contextState is MobileContextUiState.SignedOut -> Route.SPLASH
         contextState is MobileContextUiState.Institutions -> Route.INSTITUTIONS
@@ -60,6 +64,7 @@ fun LuminoStudyApp(
         if (portal == null) {
             studentDashboardViewModel.clear()
         } else {
+            studentDashboardViewModel.confirmOnlineContext(portal.validatedNetworkRevision)
             studentDashboardViewModel.load(portal.context)
         }
     }
@@ -71,6 +76,9 @@ fun LuminoStudyApp(
     NavHost(navController = navController, startDestination = Route.SPLASH.route) {
         composable(Route.SPLASH.route) { SplashScreen() }
         composable(Route.LOGIN.route) { LoginScreen(loginViewModel) }
+        composable(Route.CONNECTION_REQUIRED.route) {
+            ConnectionRequiredScreen(loginViewModel::retryRestoreSession, Modifier.safeDrawingPadding())
+        }
         composable(Route.INSTITUTIONS.route) {
             val selection = contextState as? MobileContextUiState.Institutions
             if (selection == null) MobileContextLoadingScreen() else InstitutionSelectionScreen(
@@ -106,6 +114,9 @@ fun LuminoStudyApp(
                     onChangeRole = contextViewModel::changeRole,
                     studentDashboardViewModel = studentDashboardViewModel,
                     connectivityRefreshRevision = portal.connectivityRefreshRevision,
+                    validatedNetworkRevision = portal.validatedNetworkRevision,
+                    offlineVerificationRequired = portal.offlineVerificationRequired,
+                    onRetryConnection = contextViewModel::retryPortalConnection,
                 )
             }
         }
@@ -124,7 +135,7 @@ fun LuminoStudyApp(
 
 private enum class Route(val route: String) {
     SPLASH("splash"), LOGIN("login"), INSTITUTIONS("institutions"), ROLES("roles"), PORTAL("portal"),
-    NO_ACCESS("no-access"), CONNECTION_ERROR("connection-error")
+    NO_ACCESS("no-access"), CONNECTION_ERROR("connection-error"), CONNECTION_REQUIRED("connection-required")
 }
 
 private fun NavHostController.replaceRoot(route: String) {

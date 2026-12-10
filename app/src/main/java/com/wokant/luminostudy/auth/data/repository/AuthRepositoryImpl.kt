@@ -9,11 +9,8 @@ import com.wokant.luminostudy.auth.data.security.PendingMobileLogoutRevoker
 import com.wokant.luminostudy.auth.data.security.RevocationOutcome
 import com.wokant.luminostudy.auth.domain.AuthRepository
 import com.wokant.luminostudy.auth.domain.MobileContextStore
-import com.wokant.luminostudy.auth.domain.model.MobileRole
-import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.offline.OfflineSnapshotStore
-import com.wokant.luminostudy.offline.OfflineGrantCoordinator
 import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.domain.model.toDomainSessionUser
 import com.wokant.luminostudy.network.ApiFailure
@@ -43,7 +40,6 @@ class AuthRepositoryImpl @Inject constructor(
     private val json: Json,
     private val contextStore: MobileContextStore? = null,
     private val offlineSnapshotStore: OfflineSnapshotStore? = null,
-    private val offlineGrantCoordinator: OfflineGrantCoordinator? = null,
 ) : AuthRepository {
     private val mutableSession = MutableStateFlow<SessionUser?>(null)
     override val session: StateFlow<SessionUser?> = mutableSession.asStateFlow()
@@ -120,17 +116,14 @@ class AuthRepositoryImpl @Inject constructor(
         val (operationEpoch, initialTokens) = synchronized(stateLock) {
             sessionEpoch to tokenManager.snapshot()
         }
-        if (initialTokens.refresh == null) return restoreOfflineSession(operationEpoch)
+        if (initialTokens.refresh == null) return null
         val access = try {
             withContext(Dispatchers.IO) { tokenManager.restoreBlocking(initialTokens.generation) }
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {
             if (!isEpochCurrent(operationEpoch)) throw SessionOperationSupersededException()
-            if (failure.isTransientRestoreFailure()) {
-                restoreOfflineSession(operationEpoch)?.let { return it }
-                throw failure
-            }
+            if (failure.isTransientRestoreFailure()) throw failure
             blockAndInvalidateOfflineData()
             clearSessionIfCurrentEpoch(operationEpoch)?.refresh?.let { logoutRevoker.revoke(it) }
             return null
@@ -154,10 +147,7 @@ class AuthRepositoryImpl @Inject constructor(
             throw failure
         } catch (failure: Exception) {
             if (!preserveFailureForCurrentSession(operation)) return null
-            if (failure.isTransientRestoreFailure()) {
-                restoreOfflineSession(operation.epoch)?.let { return it }
-                throw failure
-            }
+            if (failure.isTransientRestoreFailure()) throw failure
             blockAndInvalidateOfflineData()
             revokeAndClear(operation)
             null
@@ -327,25 +317,6 @@ class AuthRepositoryImpl @Inject constructor(
 
     private fun captureOperation(): SessionOperation = synchronized(stateLock) {
         SessionOperation(sessionEpoch, tokenManager.snapshot().generation)
-    }
-
-    private suspend fun restoreOfflineSession(operationEpoch: Long): SessionUser? {
-        if (!isEpochCurrent(operationEpoch)) return null
-        val context = offlineGrantCoordinator?.restoreOfflineSession() ?: return null
-        if (context.role != MobileRole.STUDENT.name) return null
-        val selected = contextStore?.read(context.userId) ?: return null
-        if (selected.schoolId != context.institutionId || selected.role != MobileRole.STUDENT) return null
-        val user = SessionUser(
-            id = context.userId,
-            email = "",
-            firstName = "",
-            lastName = "",
-            memberships = listOf(SchoolMembership(context.institutionId, "", setOf(MobileRole.STUDENT))),
-            offlineOnly = true,
-        )
-        val current = tokenManager.snapshot()
-        publishIfCurrent(SessionOperation(operationEpoch, current.generation), user)
-        return user
     }
 
     private suspend fun blockAndInvalidateOfflineData() {

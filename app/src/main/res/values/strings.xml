@@ -34,6 +34,9 @@
     <string name="error_session_expired">Tu sesión ya no está disponible. Inicia sesión nuevamente.</string>
     <string name="error_context_forbidden">La institución o el perfil seleccionado ya no está autorizado.</string>
     <string name="error_access_check_failed">No se pudo verificar tu acceso. Inténtalo nuevamente.</string>
+    <string name="connection_required_title">Necesitas conexión a internet</string>
+    <string name="connection_required_message">Para proteger tu información académica, necesitamos verificar nuevamente tu acceso</string>
+    <string name="retry_connection">Reintentar conexión</string>
     <string name="error_context_invalid_response">El servicio devolvió información que no se pudo validar.</string>
     <string name="session_active">Sesión iniciada</string>
     <string name="sign_out">Cerrar sesión</string>

@@ -229,7 +229,7 @@ class StudentDashboardRemoteRepository @Inject constructor(
             val offlineContext = offlineContextResolver.currentFor(context) ?: return null
             if (offlineContext.institutionId != context.schoolId || offlineContext.role != "STUDENT") return null
             val partition = OfflinePartition(offlineContext, module, academicPeriodId = null)
-            if (!store.activateFromStoredGrant(partition)) return null
+            if (!store.activateAuthorizedPartition(partition)) return null
             CacheScope(partition, store.captureWriteGeneration())
         }.getOrNull()
 
@@ -253,6 +253,10 @@ class StudentDashboardRemoteRepository @Inject constructor(
         }
     }
 
+    override suspend fun readStoredSubjects(context: StudentDashboardContext) = readOfflineSubjects(context, null)?.getOrNull()
+
+    override suspend fun readStoredSchedule(context: StudentDashboardContext) = readOfflineSchedule(context, null)?.getOrNull()
+
     private suspend fun readOfflineSubjects(
         context: StudentDashboardContext,
         initialScope: CacheScope?,
@@ -260,7 +264,7 @@ class StudentDashboardRemoteRepository @Inject constructor(
         val scope = initialScope ?: cacheScope(context, OfflineModule.SUBJECTS) ?: return null
         val snapshot = runCatching { offlineSnapshotStore?.read(scope.partition) }.getOrNull() ?: return null
         val value = runCatching { OfflineAcademicSnapshotCodec.decodeSubjects(snapshot.allowlistedPayload) }.getOrNull() ?: return null
-        return Result.success(AcademicSnapshotResult(value, AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis)))
+        return Result.success(AcademicSnapshotResult(value, AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis, snapshot.displayAuthorization)))
     }
 
     private suspend fun readOfflineSchedule(
@@ -270,7 +274,7 @@ class StudentDashboardRemoteRepository @Inject constructor(
         val scope = initialScope ?: cacheScope(context, OfflineModule.SCHEDULE) ?: return null
         val snapshot = runCatching { offlineSnapshotStore?.read(scope.partition) }.getOrNull() ?: return null
         val value = runCatching { OfflineAcademicSnapshotCodec.decodeSchedule(snapshot.allowlistedPayload) }.getOrNull() ?: return null
-        return Result.success(AcademicSnapshotResult(value, AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis)))
+        return Result.success(AcademicSnapshotResult(value, AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis, snapshot.displayAuthorization)))
     }
 }
 

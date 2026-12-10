@@ -30,6 +30,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.wokant.luminostudy.R
+import com.wokant.luminostudy.auth.presentation.ConnectionRequiredScreen
+import com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus
 import com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem
 import java.time.LocalDate
 import java.util.Locale
@@ -42,18 +44,31 @@ fun StudentScheduleScreen(
     modifier: Modifier = Modifier
 ) {
     DisposableEffect(Unit) { onDispose(onClear) }
+    var selectedDay by rememberSaveable { mutableIntStateOf(LocalDate.now().dayOfWeek.value) }
     when (state) {
         StudentScheduleUiState.Idle, StudentScheduleUiState.Loading -> ScheduleLoading(modifier)
         StudentScheduleUiState.Empty -> ScheduleMessage(R.string.dashboard_no_schedule, modifier)
-        is StudentScheduleUiState.Success -> ScheduleContent(state.entries, state.snapshotStatus, modifier)
+        StudentScheduleUiState.NetworkUnavailable -> ConnectionRequiredScreen(onRetry, modifier)
+        is StudentScheduleUiState.Success -> ScheduleContent(
+            entries = state.entries,
+            snapshotStatus = state.snapshotStatus,
+            selectedDay = selectedDay,
+            onDaySelected = { selectedDay = it },
+            modifier = modifier,
+        )
         else -> ScheduleFailure(state, onRetry, modifier)
     }
 }
 
 @Composable
-private fun ScheduleContent(entries: List<DashboardScheduleItem>, snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus, modifier: Modifier) {
+private fun ScheduleContent(
+    entries: List<DashboardScheduleItem>,
+    snapshotStatus: AcademicSnapshotStatus,
+    selectedDay: Int,
+    onDaySelected: (Int) -> Unit,
+    modifier: Modifier,
+) {
     val locale = StudentDashboardFormatting.localeFor(LocalConfiguration.current.locales[0] ?: Locale.getDefault())
-    var selectedDay by rememberSaveable { mutableIntStateOf(LocalDate.now().dayOfWeek.value) }
     val dailyEntries = entries.filter { it.dayOfWeek == selectedDay }
     val previousDayLabel = stringResource(R.string.schedule_previous_day)
     val nextDayLabel = stringResource(R.string.schedule_next_day)
@@ -72,7 +87,7 @@ private fun ScheduleContent(entries: List<DashboardScheduleItem>, snapshotStatus
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 OutlinedButton(
-                    onClick = { selectedDay = if (selectedDay == 1) 7 else selectedDay - 1 },
+                    onClick = { onDaySelected(if (selectedDay == 1) 7 else selectedDay - 1) },
                     modifier = Modifier.semantics { contentDescription = previousDayLabel }.testTag("student-schedule-previous-day")
                 ) { Text("‹") }
                 Text(
@@ -81,7 +96,7 @@ private fun ScheduleContent(entries: List<DashboardScheduleItem>, snapshotStatus
                     modifier = Modifier.semantics { heading() }
                 )
                 OutlinedButton(
-                    onClick = { selectedDay = if (selectedDay == 7) 1 else selectedDay + 1 },
+                    onClick = { onDaySelected(if (selectedDay == 7) 1 else selectedDay + 1) },
                     modifier = Modifier.semantics { contentDescription = nextDayLabel }.testTag("student-schedule-next-day")
                 ) { Text("›") }
             }
@@ -155,7 +170,6 @@ private fun ScheduleFailure(state: StudentScheduleUiState, onRetry: () -> Unit, 
         StudentScheduleUiState.Unauthorized -> R.string.dashboard_error_unauthorized
         StudentScheduleUiState.Forbidden -> R.string.dashboard_error_forbidden
         StudentScheduleUiState.InvalidResponse -> R.string.dashboard_error_invalid_response
-        StudentScheduleUiState.NetworkUnavailable -> R.string.dashboard_error_network
         else -> R.string.dashboard_error_request
     }
     Column(

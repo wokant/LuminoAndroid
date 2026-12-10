@@ -10,6 +10,7 @@ import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.network.ConnectivityRestorationEvents
 import com.wokant.luminostudy.network.ApiFailure
+import com.wokant.luminostudy.offline.OfflinePersistenceUnavailableException
 import com.wokant.luminostudy.offline.OfflineSnapshotStore
 import com.wokant.luminostudy.offline.OfflineGrantCoordinator
 import com.wokant.luminostudy.offline.DisabledOfflineGrantCoordinator
@@ -36,6 +37,8 @@ sealed interface MobileContextUiState {
         val user: SessionUser,
         val context: MobileContext,
         val connectivityRefreshRevision: Long = 0,
+        val offlineVerificationRequired: Boolean = false,
+        val validatedNetworkRevision: Long = 0,
     ) : MobileContextUiState
     data object NoAuthorizedContext : MobileContextUiState
     data class ConnectionError(val message: ContextUiMessage) : MobileContextUiState
@@ -82,16 +85,16 @@ class MobileContextViewModel @Inject constructor(
                 if (user == null) {
                     val previousUserId = currentUserId
                     currentUserId = null
+                    mutableState.value = MobileContextUiState.SignedOut
                     if (previousUserId != null) {
-                        offlineSnapshotStore?.blockAfterContextChange()
                         offlineGrantCoordinator.clearContext()
                         contextStore.clear()
+                        lastChosenContext = null
+                        runCatching { offlineSnapshotStore?.blockAfterContextChange() }
                         selectionJob = viewModelScope.launch {
                             runCatching { offlineSnapshotStore?.invalidateAll() }
                         }
-                        lastChosenContext = null
                     }
-                    mutableState.value = MobileContextUiState.SignedOut
                 } else {
                     currentUserId = user.id
                     restoreOrChoose(user, requestGeneration)
@@ -102,21 +105,29 @@ class MobileContextViewModel @Inject constructor(
 
     private fun revalidatePortalAfterConnectivityRestored() {
         val portal = mutableState.value as? MobileContextUiState.Portal ?: return
-        if (portal.context.role != MobileRole.STUDENT || connectivityRefreshJob?.isActive == true) return
+        if (portal.context.role != MobileRole.STUDENT || connectivityRefreshJob?.isActive == true ||
+            connectivityRestorationEvents.isKnownOffline()
+        ) return
+        val networkRevision = connectivityRestorationEvents.network.value.lossRevision
         val expectedUserId = portal.user.id
         val expectedContext = portal.context
         connectivityRefreshJob = viewModelScope.launch {
+            mutableState.value = portal.copy(offlineVerificationRequired = true)
             try {
+                offlineSnapshotStore?.closeForOnlineRevalidation()
                 val freshUser = authRepository.refreshProfile()
                 if (currentUserId != expectedUserId || freshUser.id != expectedUserId) return@launch
                 if (!freshUser.allows(expectedContext)) {
-                    offlineSnapshotStore?.blockAfterContextChange()
-                    offlineGrantCoordinator.clearContext()
-                    contextStore.clear()
-                    runCatching { offlineSnapshotStore?.invalidateAll() }
                     val stillSelected = mutableState.value as? MobileContextUiState.Portal
                     if (currentUserId == freshUser.id && stillSelected?.context == expectedContext) {
-                        chooseFromFreshProfile(freshUser, generation.get())
+                        mutableState.value = MobileContextUiState.Loading
+                        offlineGrantCoordinator.clearContext()
+                        contextStore.clear()
+                        runCatching { offlineSnapshotStore?.blockAfterContextChange() }
+                        runCatching { offlineSnapshotStore?.invalidateAll() }
+                        if (currentUserId == freshUser.id && mutableState.value == MobileContextUiState.Loading) {
+                            chooseFromFreshProfile(freshUser, generation.get())
+                        }
                     }
                     return@launch
                 }
@@ -124,20 +135,42 @@ class MobileContextViewModel @Inject constructor(
                 if (currentPortal.user.id != expectedUserId || currentPortal.context != expectedContext ||
                     !freshUser.allows(currentPortal.context)
                 ) return@launch
-                offlineGrantCoordinator.authorizeOnlineContext(freshUser.id, expectedContext.schoolId, expectedContext.role)
+                if (!isCurrentOnlineRevision(networkRevision)) return@launch
+                val grantVerified = authorizeOfflineForValidatedContext(freshUser, expectedContext)
+                if (!isCurrentOnlineRevision(networkRevision)) {
+                    offlineSnapshotStore?.closeForOnlineRevalidation()
+                    return@launch
+                }
+                val validatedPortal = mutableState.value as? MobileContextUiState.Portal ?: return@launch
+                if (validatedPortal.user.id != expectedUserId || validatedPortal.context != expectedContext) return@launch
                 contextStore.write(freshUser.id, expectedContext)
-                mutableState.value = currentPortal.copy(
+                mutableState.value = validatedPortal.copy(
                     user = freshUser,
-                    connectivityRefreshRevision = currentPortal.connectivityRefreshRevision + 1,
+                    connectivityRefreshRevision = validatedPortal.connectivityRefreshRevision + 1,
+                    offlineVerificationRequired = !grantVerified && offlineSnapshotStore != null,
+                    validatedNetworkRevision = networkRevision,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Connectivity may be restored before the auth endpoint is reachable. Keep the
-                // existing portal state; the normal offline grant gate still controls cache reads.
+                // Connectivity can return before the auth endpoint is reachable.
+                // A failed revalidation leaves the in-process gate closed.
+            }
+        }
+        connectivityRefreshJob?.invokeOnCompletion { failure ->
+            val currentNetwork = connectivityRestorationEvents.network.value
+            if (failure == null && !currentNetwork.offline && currentNetwork.lossRevision != networkRevision) {
+                // The network returned again during this attempt. Validate the new network revision once.
+                viewModelScope.launch { revalidatePortalAfterConnectivityRestored() }
             }
         }
     }
+
+    private fun isCurrentOnlineRevision(revision: Long): Boolean = connectivityRestorationEvents.network.value.let {
+        !it.offline && it.lossRevision == revision
+    }
+
+    fun retryPortalConnection() = revalidatePortalAfterConnectivityRestored()
 
     fun chooseInstitution(schoolId: String) {
         val current = mutableState.value as? MobileContextUiState.Institutions ?: return
@@ -228,10 +261,18 @@ class MobileContextViewModel @Inject constructor(
         val saved = contextStore.read(user.id)
         if (saved != null && user.allows(saved)) {
             lastChosenContext = user.id to saved
+            // Refresh publishes the recovered session to this collector. The callback
+            // already owns grant renewal while it revalidates the same portal.
+            val existingPortal = mutableState.value as? MobileContextUiState.Portal
+            if (existingPortal?.user?.id == user.id && existingPortal.context == saved &&
+                (connectivityRefreshJob?.isActive == true || existingPortal.user == user)
+            ) return
+            val networkRevision = connectivityRestorationEvents.network.value.lossRevision
             if (!user.offlineOnly) {
-                offlineGrantCoordinator.authorizeOnlineContext(user.id, saved.schoolId, saved.role)
+                authorizeOfflineForValidatedContext(user, saved)
             }
-            mutableState.value = MobileContextUiState.Portal(user, saved)
+            if (generation.get() != requestGeneration || currentUserId != user.id) return
+            mutableState.value = MobileContextUiState.Portal(user, saved, validatedNetworkRevision = networkRevision)
         } else if (user.offlineOnly) {
             offlineSnapshotStore?.blockAfterContextChange()
             runCatching { offlineSnapshotStore?.invalidateAll() }
@@ -279,6 +320,7 @@ class MobileContextViewModel @Inject constructor(
     private fun persistAndOpen(user: SessionUser, context: MobileContext, requestGeneration: Long) {
         if (generation.get() != requestGeneration || currentUserId != user.id || !user.allows(context)) return
         val selected = user.id to context
+        val networkRevision = connectivityRestorationEvents.network.value.lossRevision
         val changed = lastChosenContext != null && lastChosenContext != selected
         if (changed) {
             offlineGrantCoordinator.clearContext()
@@ -288,13 +330,26 @@ class MobileContextViewModel @Inject constructor(
             if (generation.get() != requestGeneration || currentUserId != user.id || !user.allows(context)) return@launch
             // Grant issuance is optional for online use. The resolver remains closed unless a
             // server-signed grant is verified and persisted by the encrypted store.
-            offlineGrantCoordinator.authorizeOnlineContext(user.id, context.schoolId, context.role)
+            authorizeOfflineForValidatedContext(user, context)
             if (generation.get() != requestGeneration || currentUserId != user.id || !user.allows(context)) return@launch
             contextStore.write(user.id, context)
             lastChosenContext = selected
-            mutableState.value = MobileContextUiState.Portal(user, context)
+            mutableState.value = MobileContextUiState.Portal(user, context, validatedNetworkRevision = networkRevision)
         }
     }
+
+    private suspend fun authorizeOfflineForValidatedContext(user: SessionUser, context: MobileContext): Boolean =
+        try {
+            offlineGrantCoordinator.authorizeOnlineContext(user.id, context.schoolId, context.role)
+        } catch (_: OfflinePersistenceUnavailableException) {
+            offlineGrantCoordinator.clearContext()
+            try {
+                offlineSnapshotStore?.blockAfterContextChange()
+            } catch (_: OfflinePersistenceUnavailableException) {
+                // The store closes its in-process gate before the durable denial attempt.
+            }
+            false
+        }
 }
 
 private fun Exception.toContextUiMessage(): ContextUiMessage = when (this) {

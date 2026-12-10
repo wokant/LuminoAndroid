@@ -15,8 +15,8 @@ import { buildInstrumentationArgs } from './ls-sp02-05-android-instrumentation-c
 const android = '/Users/leomendez/Documents/Wokant/Lumino Worktrees/Android/LuminoAndroid-Sprint02-05-SubjectsSchedule';
 const evidenceRoot = '/Users/leomendez/Documents/Wokant/Lumino Docs/Evidence/Sprint02/Android/LS-SP02-05';
 const serial = 'emulator-5554';
-const appPackage = 'com.wokant.luminostudy.dev';
-const testPackage = 'com.wokant.luminostudy.dev.test';
+const appPackage = 'com.wokant.luminostudy.dev.sp02physical.ls0505';
+const testPackage = appPackage + '.test';
 const runnerClass = 'com.wokant.luminostudy.LuminoHiltTestRunner';
 const testClass = 'com.wokant.luminostudy.offline.OfflineColdStartHiltTest';
 const appApk = join(android, 'app/build/outputs/apk/dev/debug/app-dev-debug.apk');
@@ -37,6 +37,7 @@ const evidence = join(evidenceRoot, runId);
 const databaseStem = `ls-sp02-05-cold-start-${runId}.db`;
 const jwkFile = `ls-sp02-05-cold-start-${runId}-public-jwk.json`;
 const screenshotFile = `ls-sp02-05-cold-start-${runId}-ui.png`;
+const digestFile = `ls-sp02-05-cold-start-${runId}-ciphertext.sha256`;
 const keystoreBaselineFile = `ls-sp02-05-cold-start-${runId}-keystore-baseline.json`;
 const adbRoot = ['-s', serial];
 const now = () => new Date().toISOString();
@@ -82,7 +83,7 @@ function deviceText(args) {
 }
 
 function installedApkSha256(packageName) {
-  const paths = deviceText(['shell', 'pm', 'path', '--user', String(scopedUserId), packageName])
+  const paths = deviceText(['shell', 'pm', 'path', '--user', String(scopedUserId ?? 0), packageName])
     .split(/\r?\n/).filter(Boolean);
   if (paths.length !== 1 || !/^package:\/data\/app\/[A-Za-z0-9_./=~-]+\/base\.apk$/.test(paths[0])) {
     throw new Error('installed_apk_path_unexpected');
@@ -122,7 +123,7 @@ function processState() {
   const pid = Number(pids[0]);
   const stat = deviceText(['shell', 'cat', `/proc/${pid}/stat`]);
   const closeParen = stat.lastIndexOf(')');
-  if (closeParen < 0) throw new Error('app_process_start_ticks_unavailable');
+  if (closeParen < 0) return { pid, startTicks: null };
   const fieldsFromState = stat.slice(closeParen + 1).trim().split(/\s+/);
   const startTicks = fieldsFromState[19]; // Linux proc field 22, after pid/comm.
   if (!/^\d+$/.test(startTicks ?? '')) throw new Error('app_process_start_ticks_unavailable');
@@ -133,7 +134,7 @@ function instrument(method, phase) {
   const result = command('adb', buildInstrumentationArgs({
     serial, testPackage, runnerClass,
     testMethod: `${testClass}#${method}`,
-    extras: ['-e', 'runId', runId, '-e', 'coldStartPhase', phase],
+    extras: ['-e', 'runId', runId, '-e', 'coldStartPhase', phase, '-e', 'pixelProcessFixture', 'true'],
   }));
   const parsed = parseInstrumentationResult(result.stdout.toString('utf8'), result.code ?? 1);
   const launchDiagnostic = parseInstrumentationLaunchDiagnostic(
@@ -147,6 +148,7 @@ function instrument(method, phase) {
     junitTests: parsed.tests,
     junitFailures: parsed.failures,
     junitErrors: parsed.errors,
+    appProcessPid: Number(result.stdout.toString('utf8').match(/ls_sp02_05_app_process_pid=(\d+)/)?.[1]) || null,
     failure: parsed.failure,
     launchDiagnostic,
     passed: parsed.passed,
@@ -175,6 +177,9 @@ let differentProcessVerified = false;
 let screenshotSha256 = null;
 let instrumentationAttempted = false;
 let installedApkHashes = null;
+let baselineWifi = null;
+let verifiedOffline = false;
+let stoppedBetweenPhases = false;
 
 function airplaneMode() {
   const value = deviceText(['shell', 'settings', 'get', 'global', 'airplane_mode_on']);
@@ -216,32 +221,29 @@ try {
   };
   const deviceList = command('adb', ['devices', '-l']).stdout.toString('utf8');
   if (!new RegExp(`^${serial}\\s+device\\b`, 'm').test(deviceList)) throw new Error('approved_emulator_unavailable');
-  if (scopedUserId === null) {
-    run(command('adb', [...adbRoot, 'install', '-r', appApk]), 'app_install_failed');
-    run(command('adb', [...adbRoot, 'install', '-r', testApk]), 'test_apk_install_failed');
-  } else {
-    const packages = deviceText(['shell', 'pm', 'list', 'packages', '--user', String(scopedUserId)]);
-    if (!packages.includes(`package:${appPackage}`) || !packages.includes('package:com.wokant.luminostudy.dev.test')) {
-      throw new Error('secondary_user_packages_not_prepared');
-    }
-    if (deviceText(['shell', 'am', 'get-current-user']) !== String(scopedUserId)) {
-      throw new Error('secondary_user_not_foreground');
-    }
-    installedApkHashes = {
-      app: installedApkSha256(appPackage),
-      test: installedApkSha256(testPackage),
-    };
-    if (installedApkHashes.app !== candidate.appApkSha256
-      || installedApkHashes.test !== candidate.testApkSha256) {
-      throw new Error('candidate_vs_installed_apk_hash_mismatch');
-    }
+  if (!packagesPrepared || deviceText(['shell', 'am', 'get-current-user']) !== String(scopedUserId ?? 0)) {
+    throw new Error('isolated_app_installation_not_prepared');
   }
-  for (const path of [...exactDatabasePaths(), `files/${jwkFile}`, `files/${screenshotFile}`, `files/${keystoreBaselineFile}`]) {
+  if (deviceText(['emu', 'avd', 'name']).split(/\r?\n/)[0] !== 'Pixel_8_API_36') {
+    throw new Error('approved_pixel_avd_unavailable');
+  }
+  if (/tcp:3216\b/.test(deviceText(['reverse', '--list']))) throw new Error('unexpected_synthetic_api_reverse');
+  installedApkHashes = {
+    app: installedApkSha256(appPackage),
+    test: installedApkSha256(testPackage),
+  };
+  if (installedApkHashes.app !== candidate.appApkSha256
+    || installedApkHashes.test !== candidate.testApkSha256) {
+    throw new Error('candidate_vs_installed_apk_hash_mismatch');
+  }
+  for (const path of [...exactDatabasePaths(), `files/${jwkFile}`, `files/${screenshotFile}`, `files/${keystoreBaselineFile}`, `files/${digestFile}`]) {
     const check = command('adb', [...adbRoot, 'shell', 'run-as', appPackage, 'test', '-e', path]);
     if (check.code === 0) throw new Error('run_owned_device_path_already_exists');
     if (check.code !== 1) throw new Error('run_owned_device_path_preflight_unverified');
   }
   restoreAirplaneMode = airplaneMode();
+  baselineWifi = deviceText(['shell', 'settings', 'get', 'global', 'wifi_on']);
+  if (!['0', '1'].includes(baselineWifi)) throw new Error('wifi_baseline_unavailable');
   if (restoreAirplaneMode) throw new Error('emulator_must_start_online_for_seed_phase');
   if (preflightOnly) {
     state = 'PREFLIGHT_PASS';
@@ -252,7 +254,7 @@ try {
   stage = 'SEED_INSTRUMENTATION';
   seed = instrument('seedEncryptedSnapshotsForProcessRestart', 'seed');
   if (!seed.passed) throw new Error('seed_junit_failed');
-  pidAfterSeed = processState();
+  pidAfterSeed = seed.appProcessPid ? { pid: seed.appProcessPid } : null;
   if (!pidAfterSeed) throw new Error('seed_app_process_unavailable');
   stage = 'FORCE_STOP';
   run(command('adb', [...adbRoot, 'shell', 'am', 'force-stop', appPackage]), 'force_stop_failed');
@@ -261,12 +263,21 @@ try {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
   }
   if (processState() !== null) throw new Error('app_process_did_not_stop');
+  stoppedBetweenPhases = true;
   setAirplaneMode(true);
+  run(command('adb', [...adbRoot, 'shell', 'svc', 'wifi', 'disable']), 'wifi_disable_failed');
+  const offlineDeadline = Date.now() + 15_000;
+  while (Date.now() < offlineDeadline) {
+    verifiedOffline = /^Active default network: (?:none|null)\b/m.test(deviceText(['shell', 'dumpsys', 'connectivity']));
+    if (verifiedOffline) break;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 200);
+  }
+  if (!verifiedOffline) throw new Error('offline_network_state_unverified');
   stage = 'COLD_START_RELAUNCH';
-  relaunch = instrument('coldStartMainActivityReadsAuthorizedEncryptedSnapshots', 'relaunch');
-  pidAfterRelaunch = processState();
+  relaunch = instrument('coldStartMainActivityBlocksSnapshotsUntilOnlineVerification', 'relaunch');
+  pidAfterRelaunch = relaunch.appProcessPid ? { pid: relaunch.appProcessPid } : null;
   differentProcessVerified = Boolean(pidAfterRelaunch && pidAfterSeed
-    && (pidAfterRelaunch.pid !== pidAfterSeed.pid || pidAfterRelaunch.startTicks !== pidAfterSeed.startTicks));
+    && stoppedBetweenPhases && pidAfterRelaunch.pid !== pidAfterSeed.pid);
   if (!relaunch.passed || !differentProcessVerified) throw new Error('cold_start_or_process_identity_failed');
   const screenshot = command('adb', [...adbRoot, 'exec-out', 'run-as', appPackage, 'cat', `files/${screenshotFile}`]);
   if (screenshot.code !== 0 || screenshot.stdout.length < 16
@@ -289,7 +300,11 @@ try {
       if (restoreAirplaneMode !== null && airplaneMode() !== restoreAirplaneMode) {
         setAirplaneMode(restoreAirplaneMode);
       }
-      cleanup.airplaneRestored = restoreAirplaneMode === null || airplaneMode() === restoreAirplaneMode ? 'PASS' : 'FAIL';
+      if (baselineWifi !== null && baselineWifi !== deviceText(['shell', 'settings', 'get', 'global', 'wifi_on'])) {
+        run(command('adb', [...adbRoot, 'shell', 'svc', 'wifi', baselineWifi === '1' ? 'enable' : 'disable']), 'wifi_restore_failed');
+      }
+      cleanup.airplaneRestored = airplaneMode() === restoreAirplaneMode
+        && deviceText(['shell', 'settings', 'get', 'global', 'wifi_on']) === baselineWifi ? 'PASS' : 'FAIL';
     } catch {
       cleanup.airplaneRestored = 'UNVERIFIED';
     }
@@ -311,7 +326,7 @@ try {
     try {
       run(command('adb', [...adbRoot, 'shell', 'am', 'force-stop', appPackage]), 'cleanup_force_stop_failed');
       const dbPaths = exactDatabasePaths();
-      const files = [`files/${jwkFile}`, `files/${screenshotFile}`, `files/${keystoreBaselineFile}`];
+      const files = [`files/${jwkFile}`, `files/${screenshotFile}`, `files/${keystoreBaselineFile}`, `files/${digestFile}`];
       const rm = command('adb', [...adbRoot, 'shell', 'run-as', appPackage, 'rm', '-f', ...dbPaths, ...files]);
       const checks = [...dbPaths, ...files].map((path) => command('adb', [...adbRoot, 'shell', 'run-as', appPackage, 'test', '-e', path]).code);
       cleanup.appDatabase = rm.code === 0 && checks.slice(0, dbPaths.length).every((code) => code === 1) ? 'PASS' : 'FAIL';
@@ -362,7 +377,8 @@ try {
       androidUserId: scopedUserId ?? 0,
       phases: {
         seed: seed ? { ...seed, process: pidAfterSeed } : null,
-        forceStopObserved: pidAfterSeed !== null && pidAfterRelaunch !== null,
+        forceStopObserved: stoppedBetweenPhases,
+        activeDefaultNetworkAbsent: verifiedOffline,
         relaunch: relaunch ? { ...relaunch, process: pidAfterRelaunch } : null,
         newProcessIdentityVerified: differentProcessVerified,
       },
@@ -373,7 +389,7 @@ try {
         grantPrivateKeyInEvidence: false,
         jwksPublicFileRunOwnedAndPurged: cleanup.appFiles === 'PASS',
         grantStoredEncryptedInRoom: seed?.passed === true,
-        dataEncryptionProvider: 'AndroidOfflineKeyStore/Android Keystore',
+        dataEncryptionProvider: 'Android Keystore with the emulator instrumentation fixture; hardware not credited',
       },
       cleanup,
       runnerExitCode: state === 'COMPLETED' ? 0 : 1,
