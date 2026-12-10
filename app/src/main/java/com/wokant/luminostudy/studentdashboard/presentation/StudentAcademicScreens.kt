@@ -170,18 +170,23 @@ fun StudentAttendanceScreen(
     when (state) {
         StudentAttendanceUiState.Idle -> LoadingScreen(R.string.student_attendance_loading, modifier)
         is StudentAttendanceUiState.Loading -> state.previousAttendance?.let { attendance ->
-            AttendanceContent(attendance, selectedPeriod, { periodId ->
+            val effectivePeriod = selectedPeriod ?: if (state.snapshotStatus.offline) attendance.periods.singleOrNull()?.id else null
+            AttendanceContent(attendance, state.snapshotStatus, effectivePeriod, { periodId ->
                 selectedPeriod = periodId
                 onPeriodSelected(periodId)
             }, modifier, isRefreshing = true)
         } ?: LoadingScreen(R.string.student_attendance_loading, modifier)
-        is StudentAttendanceUiState.Success -> AttendanceContent(state.attendance, selectedPeriod, { periodId ->
-            selectedPeriod = periodId
-            onPeriodSelected(periodId)
-        }, modifier)
+        is StudentAttendanceUiState.Success -> {
+            val effectivePeriod = selectedPeriod ?: if (state.snapshotStatus.offline) state.attendance.periods.singleOrNull()?.id else null
+            AttendanceContent(state.attendance, state.snapshotStatus, effectivePeriod, { periodId ->
+                selectedPeriod = periodId
+                onPeriodSelected(periodId)
+            }, modifier)
+        }
         is StudentAttendanceUiState.Empty -> AttendanceEmptyContent(
             attendance = state.attendance,
-            selectedPeriod = selectedPeriod,
+            snapshotStatus = state.snapshotStatus,
+            selectedPeriod = selectedPeriod ?: if (state.snapshotStatus.offline) state.attendance.periods.singleOrNull()?.id else null,
             onPeriodSelected = { periodId ->
                 selectedPeriod = periodId
                 onPeriodSelected(periodId)
@@ -195,6 +200,7 @@ fun StudentAttendanceScreen(
 @Composable
 private fun AttendanceContent(
     attendance: StudentAttendance,
+    snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus,
     selectedPeriod: String?,
     onPeriodSelected: (String?) -> Unit,
     modifier: Modifier,
@@ -205,9 +211,12 @@ private fun AttendanceContent(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (snapshotStatus.offline || snapshotStatus.stale) {
+            item(key = "snapshot-status") { OfflineSnapshotStatusLabel(snapshotStatus) }
+        }
         if (attendance.periods.isNotEmpty()) {
             item(key = "period-filter") {
-                AttendancePeriodFilter(attendance, selectedPeriod, onPeriodSelected)
+                AttendancePeriodFilter(attendance, selectedPeriod, onPeriodSelected, includeAll = !snapshotStatus.offline)
             }
         }
         if (isRefreshing) {
@@ -238,8 +247,10 @@ private fun AttendanceContent(
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(item.subjectName, style = MaterialTheme.typography.bodyLarge)
-                    Text(stringResource(R.string.student_attendance_teacher, item.teacherName), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    item.note?.takeIf(String::isNotBlank)?.let { Text(stringResource(R.string.student_attendance_note, it), style = MaterialTheme.typography.bodyMedium) }
+                    if (!snapshotStatus.offline && !snapshotStatus.stale) {
+                        Text(stringResource(R.string.student_attendance_teacher, item.teacherName), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        item.note?.takeIf(String::isNotBlank)?.let { Text(stringResource(R.string.student_attendance_note, it), style = MaterialTheme.typography.bodyMedium) }
+                    }
                 }
             }
         }
@@ -249,17 +260,21 @@ private fun AttendanceContent(
 @Composable
 private fun AttendanceEmptyContent(
     attendance: StudentAttendance,
+    snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus,
     selectedPeriod: String?,
     onPeriodSelected: (String?) -> Unit,
     modifier: Modifier
 ) {
     Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (attendance.periods.isNotEmpty()) AttendancePeriodFilter(attendance, selectedPeriod, onPeriodSelected)
+        OfflineSnapshotStatusLabel(snapshotStatus)
+        if (attendance.periods.isNotEmpty()) AttendancePeriodFilter(
+            attendance, selectedPeriod, onPeriodSelected, includeAll = !snapshotStatus.offline,
+        )
         EmptyScreen(
             title = R.string.nav_attendance,
             message = if (attendance.hasActiveEnrollment) R.string.student_attendance_empty else R.string.student_attendance_no_enrollment,
             modifier = Modifier.weight(1f),
-            showReset = attendance.periods.isNotEmpty() && selectedPeriod != null,
+            showReset = !snapshotStatus.offline && attendance.periods.isNotEmpty() && selectedPeriod != null,
             onReset = { onPeriodSelected(null) }
         )
     }
@@ -269,17 +284,22 @@ private fun AttendanceEmptyContent(
 private fun AttendancePeriodFilter(
     attendance: StudentAttendance,
     selectedPeriod: String?,
-    onPeriodSelected: (String?) -> Unit
+    onPeriodSelected: (String?) -> Unit,
+    includeAll: Boolean = true,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column {
-        TextButton(onClick = { expanded = true }, modifier = Modifier.testTag("student-attendance-period-filter")) {
+        TextButton(
+            onClick = { if (includeAll || attendance.periods.size > 1) expanded = true },
+            enabled = includeAll || attendance.periods.size > 1,
+            modifier = Modifier.testTag("student-attendance-period-filter"),
+        ) {
             Text(attendance.periods.firstOrNull { it.id == selectedPeriod }?.name ?: stringResource(R.string.student_academic_all_periods))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(
+            if (includeAll) DropdownMenuItem(
                 text = { Text(stringResource(R.string.student_academic_all_periods)) },
-                onClick = { expanded = false; onPeriodSelected(null) }
+                onClick = { expanded = false; onPeriodSelected(null) },
             )
             attendance.periods.forEach { period ->
                 DropdownMenuItem(

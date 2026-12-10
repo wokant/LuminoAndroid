@@ -262,11 +262,106 @@ class OfflineGrantRetrofitCoordinatorInstrumentedTest {
             .startsWith("http://127.0.0.1:"))
     }
 
-    private class SyntheticGrantHttpBackend(private val context: OfflineContext) : Dispatcher() {
+    @Test
+    fun attendanceGrantUsesRetrofitHttpBindsPeriodAndStopsAfterJtiRevocation() = runBlocking {
+        backend = SyntheticGrantHttpBackend(context, OfflineModule.ATTENDANCE)
+        server.dispatcher = backend
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals("com.wokant.luminostudy.dev.sp02physical.ls0505", app.packageName)
+        val loopbackCleartextAllowed = NetworkSecurityPolicy.getInstance()
+            .isCleartextTrafficPermitted("127.0.0.1")
+        assertTrue("target_process_loopback_cleartext=$loopbackCleartextAllowed", loopbackCleartextAllowed)
+        val selected = MobileContext(context.institutionId, MobileRole.STUDENT)
+        val user = SessionUser(
+            id = context.userId,
+            email = "",
+            firstName = "Synthetic",
+            lastName = "Student",
+            memberships = listOf(SchoolMembership(context.institutionId, "Synthetic school", setOf(MobileRole.STUDENT))),
+        )
+        val contextStore = object : MobileContextStore {
+            override fun read(userId: String) = selected.takeIf { userId == context.userId }
+            override fun write(userId: String, context: MobileContext) = Unit
+            override fun clear() = Unit
+        }
+        val resolver = GrantBoundOfflineAcademicContextResolver({ user }, { selected })
+        val loopbackApiBaseUrl = "http://127.0.0.1:${server.port}/api/v1/"
+        val json = Json { ignoreUnknownKeys = false }
+        val rawClient = NetworkModule.rawHttpClient().newBuilder()
+            .eventListener(object : EventListener() {
+                override fun callStart(call: Call) {
+                    transportEvents += "start:${call.request().url.encodedPath}"
+                }
+
+                override fun responseHeadersEnd(call: Call, response: OkHttpResponse) {
+                    transportEvents += "response:${response.code}"
+                }
+
+                override fun callFailed(call: Call, ioe: IOException) {
+                    transportEvents += "failed:${ioe.javaClass.simpleName}"
+                }
+            })
+            .build()
+        val sessionTokenManager = SessionTokenManager(
+            TestRefreshTokenStore(),
+            ConfiguredAuthApi(loopbackApiBaseUrl, json, rawClient),
+        )
+        sessionTokenManager.install(SYNTHETIC_ACCESS_TOKEN, SYNTHETIC_REFRESH_TOKEN)
+        val sessionHttpClient = NetworkModule.sessionHttpClient(
+            rawClient,
+            AuthTokenInterceptor(sessionTokenManager),
+            SessionAuthenticator(sessionTokenManager),
+        )
+        val api = ConfiguredOfflineGrantApi(
+            configuredBaseUrl = loopbackApiBaseUrl,
+            json = json,
+            client = Provider { sessionHttpClient },
+        )
+        val coordinator = BackendOfflineGrantCoordinator(
+            api = api,
+            trust = BackendOfflineGrantTrust(api),
+            deviceKeys = deviceKeys,
+            snapshotStore = snapshotStore,
+            contextResolver = resolver,
+            contextStore = contextStore,
+        )
+        val periodId = "123e4567-e89b-42d3-a456-426614174106"
+        val partition = OfflinePartition(context, OfflineModule.ATTENDANCE, periodId)
+
+        assertTrue(coordinator.authorizeOnlineContext(context.userId, context.institutionId, MobileRole.STUDENT))
+        assertTrue(coordinator.authorizeOnlineScope(context, OfflineModule.ATTENDANCE, periodId))
+        assertTrue(snapshotStore.activateFromStoredGrant(partition))
+        val canary = "SYNTHETIC_ATTENDANCE_SNAPSHOT".toByteArray()
+        snapshotStore.save(partition, canary, System.currentTimeMillis())
+        assertEquals(canary.toList(), snapshotStore.read(partition)?.allowlistedPayload?.toList())
+
+        assertFalse(coordinator.authorizeOnlineScope(context, OfflineModule.ATTENDANCE, periodId))
+        assertEquals(null, snapshotStore.read(partition))
+        assertEquals(null, snapshotStore.authorizedGrantId(partition))
+
+        assertTrue(backend.failures.joinToString(), backend.failures.isEmpty())
+        assertEquals(9, backend.events.size)
+        assertEquals(listOf("schedule", "subjects"), backend.challengeScopes[0].modules.sorted())
+        assertEquals(null, backend.challengeScopes[0].academicPeriodId)
+        assertEquals(setOf("attendance"), backend.challengeScopes[1].modules)
+        assertEquals(periodId, backend.challengeScopes[1].academicPeriodId)
+        assertEquals(2, backend.validProofCount)
+        assertEquals(listOf("ACTIVE", "ACTIVE", "REVOKED"), backend.statusResults)
+        assertEquals(9, backend.sessionAuthorizationResults.size)
+        assertTrue(backend.sessionAuthorizationResults.all { it })
+        assertTrue(backend.schoolHeaders.isNotEmpty())
+        assertTrue(backend.schoolHeaders.all { it == context.institutionId })
+        assertTrue(ApiBaseUrl.requireConfigured(loopbackApiBaseUrl).startsWith("http://127.0.0.1:"))
+    }
+
+    private class SyntheticGrantHttpBackend(
+        private val context: OfflineContext,
+        private val scopedModule: OfflineModule = OfflineModule.GRADES,
+    ) : Dispatcher() {
         private val signer = SyntheticBackendSigner()
         private val challenges = mutableMapOf<String, PendingChallenge>()
         private var rootJti: String? = null
-        private var gradesJti: String? = null
+        private var scopedJti: String? = null
         val failures = CopyOnWriteArrayList<String>()
         val events = CopyOnWriteArrayList<HttpEvent>()
         val challengeScopes = CopyOnWriteArrayList<RequestedScope>()
@@ -324,7 +419,7 @@ class OfflineGrantRetrofitCoordinatorInstrumentedTest {
                     validProofCount += 1
                     val compact = signer.issue(context, challenge.scope)
                     val jti = signer.jti(compact)
-                    if (challenge.scope.modules == setOf("grades")) gradesJti = jti else rootJti = jti
+                    if (challenge.scope.modules == setOf(scopedModule.wireValue)) scopedJti = jti else rootJti = jti
                     events += HttpEvent(request.method!!, path)
                     jsonResponse(
                         """{"grant":"$compact","issuedAt":"${Instant.now()}","expiresAt":"${Instant.now().plusSeconds(28800)}","maxOfflineSeconds":28800}""",
@@ -336,7 +431,7 @@ class OfflineGrantRetrofitCoordinatorInstrumentedTest {
                     val jti = Json.parseToJsonElement(request.body.readUtf8()).jsonObject.getValue("jti").jsonPrimitive.content
                     val result = when (jti) {
                         rootJti -> "ACTIVE"
-                        gradesJti -> "REVOKED"
+                        scopedJti -> "REVOKED"
                         else -> error("unexpected_jti")
                     }
                     statusResults += result

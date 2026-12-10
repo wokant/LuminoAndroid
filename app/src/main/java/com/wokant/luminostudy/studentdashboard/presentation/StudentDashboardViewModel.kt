@@ -103,9 +103,21 @@ sealed interface StudentGradesUiState {
 
 sealed interface StudentAttendanceUiState {
     data object Idle : StudentAttendanceUiState
-    data class Loading(val previousAttendance: StudentAttendance? = null) : StudentAttendanceUiState
-    data class Empty(val attendance: StudentAttendance) : StudentAttendanceUiState
-    data class Success(val attendance: StudentAttendance) : StudentAttendanceUiState
+    data class Loading(
+        val previousAttendance: StudentAttendance? = null,
+        val snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus =
+            com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus(),
+    ) : StudentAttendanceUiState
+    data class Empty(
+        val attendance: StudentAttendance,
+        val snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus =
+            com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus(),
+    ) : StudentAttendanceUiState
+    data class Success(
+        val attendance: StudentAttendance,
+        val snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus =
+            com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus(),
+    ) : StudentAttendanceUiState
     data object Unauthorized : StudentAttendanceUiState
     data object Forbidden : StudentAttendanceUiState
     data object InvalidResponse : StudentAttendanceUiState
@@ -139,8 +151,10 @@ class StudentDashboardViewModel @Inject constructor(
     private var gradesJob: Job? = null
     private var gradesDisplayJob: Job? = null
     private var attendanceJob: Job? = null
+    private var attendanceDisplayJob: Job? = null
     private var activeContext: MobileContext? = null
     private var activeGradesPeriodId: String? = null
+    private var activeAttendanceFilters: StudentAttendanceFilters? = null
     private var handledNetworkLoss = connectivity.network.value.lossRevision
     private var verifiedNetworkRevision = handledNetworkLoss
 
@@ -150,11 +164,18 @@ class StudentDashboardViewModel @Inject constructor(
         }
     }
 
-    internal fun confirmOnlineContext(networkLossRevision: Long) {
+    internal fun confirmOnlineContext(networkLossRevision: Long): Boolean {
         discardOnlineStatesAfterNetworkLoss()
-        if (!connectivity.isKnownOffline() && networkLossRevision == connectivity.network.value.lossRevision) {
-            verifiedNetworkRevision = networkLossRevision
-        }
+        if (connectivity.isKnownOffline() || networkLossRevision != connectivity.network.value.lossRevision) return false
+        verifiedNetworkRevision = networkLossRevision
+        return true
+    }
+
+    /** Refreshes the selected attendance query only while the same student context remains active. */
+    fun refreshActiveAttendance(context: MobileContext) {
+        if (context.role != MobileRole.STUDENT || activeContext != context || needsOnlineVerification()) return
+        val filters = activeAttendanceFilters ?: return
+        loadAttendance(context, filters)
     }
 
     private fun needsOnlineVerification(): Boolean = connectivity.network.value.let {
@@ -180,6 +201,7 @@ class StudentDashboardViewModel @Inject constructor(
         if (mutableAttendanceState.value != StudentAttendanceUiState.Idle) {
             attendanceJob?.cancel()
             mutableAttendanceState.value = StudentAttendanceUiState.NetworkUnavailable
+            activeAttendanceFilters?.let { filters -> loadStoredAttendance(context, filters, revision) }
         }
         // Discard the online response. Only the encrypted allowlisted snapshot can be used offline.
         if (mutableSubjectsState.value != StudentSubjectsUiState.Idle &&
@@ -233,6 +255,9 @@ class StudentDashboardViewModel @Inject constructor(
     fun clearAttendance() {
         attendanceJob?.cancel()
         attendanceJob = null
+        attendanceDisplayJob?.cancel()
+        attendanceDisplayJob = null
+        activeAttendanceFilters = null
         mutableAttendanceState.value = StudentAttendanceUiState.Idle
     }
 
@@ -283,7 +308,10 @@ class StudentDashboardViewModel @Inject constructor(
 
     fun loadAttendance(context: MobileContext, filters: StudentAttendanceFilters) {
         prepareContext(context)
+        activeAttendanceFilters = filters
         attendanceJob?.cancel()
+        attendanceDisplayJob?.cancel()
+        attendanceDisplayJob = null
         if (context.role != MobileRole.STUDENT) {
             mutableAttendanceState.value = StudentAttendanceUiState.Idle
             return
@@ -293,20 +321,32 @@ class StudentDashboardViewModel @Inject constructor(
             return
         }
         attendanceJob = viewModelScope.launch {
-            val previousAttendance = when (val current = mutableAttendanceState.value) {
-                is StudentAttendanceUiState.Success -> current.attendance
-                is StudentAttendanceUiState.Empty -> current.attendance
-                is StudentAttendanceUiState.Loading -> current.previousAttendance
+            val currentState = mutableAttendanceState.value
+            val previousAttendance = when (currentState) {
+                is StudentAttendanceUiState.Success -> currentState.attendance
+                is StudentAttendanceUiState.Empty -> currentState.attendance
+                is StudentAttendanceUiState.Loading -> currentState.previousAttendance
                 else -> null
             }
-            mutableAttendanceState.value = StudentAttendanceUiState.Loading(previousAttendance)
+            val previousStatus = when (currentState) {
+                is StudentAttendanceUiState.Success -> currentState.snapshotStatus
+                is StudentAttendanceUiState.Empty -> currentState.snapshotStatus
+                is StudentAttendanceUiState.Loading -> currentState.snapshotStatus
+                else -> com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus()
+            }
+            mutableAttendanceState.value = StudentAttendanceUiState.Loading(previousAttendance, previousStatus)
             try {
                 val coroutineContext = currentCoroutineContext()
-                loadStudentDashboard.loadAttendance(StudentDashboardContext(context.schoolId), filters).fold(
-                    onSuccess = { attendance ->
+                loadStudentDashboard.loadAttendanceSnapshot(StudentDashboardContext(context.schoolId), filters).fold(
+                    onSuccess = { snapshot ->
                         coroutineContext.ensureActive()
-                        mutableAttendanceState.value = if (attendance.items.isEmpty()) StudentAttendanceUiState.Empty(attendance)
-                        else StudentAttendanceUiState.Success(attendance)
+                        val attendance = snapshot.value
+                        mutableAttendanceState.value = if (attendance.items.isEmpty()) {
+                            StudentAttendanceUiState.Empty(attendance, snapshot.status)
+                        } else {
+                            StudentAttendanceUiState.Success(attendance, snapshot.status)
+                        }
+                        if (snapshot.status.offline) monitorAttendanceDisplayAuthorization(snapshot.status)
                     },
                     onFailure = { failure ->
                         coroutineContext.ensureActive()
@@ -456,6 +496,51 @@ class StudentDashboardViewModel @Inject constructor(
             scheduleDisplayJob?.cancel()
             scheduleDisplayJob = null
             mutableScheduleState.value = StudentScheduleUiState.NetworkUnavailable
+        }
+        val attendance = mutableAttendanceState.value as? StudentAttendanceUiState.Success
+        if (attendance?.snapshotStatus?.offline == true && attendance.snapshotStatus.displayAuthorization?.isValid() != true) {
+            attendanceDisplayJob?.cancel()
+            attendanceDisplayJob = null
+            mutableAttendanceState.value = StudentAttendanceUiState.NetworkUnavailable
+        }
+        val emptyAttendance = mutableAttendanceState.value as? StudentAttendanceUiState.Empty
+        if (emptyAttendance?.snapshotStatus?.offline == true && emptyAttendance.snapshotStatus.displayAuthorization?.isValid() != true) {
+            attendanceDisplayJob?.cancel()
+            attendanceDisplayJob = null
+            mutableAttendanceState.value = StudentAttendanceUiState.NetworkUnavailable
+        }
+    }
+
+    private fun loadStoredAttendance(context: MobileContext, filters: StudentAttendanceFilters, networkLossRevision: Long) {
+        attendanceJob = viewModelScope.launch {
+            val snapshot = runCatching {
+                loadStudentDashboard.readStoredAttendance(StudentDashboardContext(context.schoolId), filters)
+            }.getOrNull()
+            currentCoroutineContext().ensureActive()
+            if (activeContext != context || connectivity.network.value.lossRevision != networkLossRevision ||
+                !connectivity.isKnownOffline()
+            ) return@launch
+            val authorization = snapshot?.status?.displayAuthorization
+            if (snapshot == null || !snapshot.status.offline || authorization?.isValid() != true) {
+                mutableAttendanceState.value = StudentAttendanceUiState.NetworkUnavailable
+                return@launch
+            }
+            activeAttendanceFilters = filters.copy(academicPeriodId = snapshot.value.periods.singleOrNull()?.id)
+            mutableAttendanceState.value = if (snapshot.value.items.isEmpty()) {
+                StudentAttendanceUiState.Empty(snapshot.value, snapshot.status)
+            } else {
+                StudentAttendanceUiState.Success(snapshot.value, snapshot.status)
+            }
+            monitorAttendanceDisplayAuthorization(snapshot.status)
+        }
+    }
+
+    private fun monitorAttendanceDisplayAuthorization(status: AcademicSnapshotStatus) {
+        val authorization = status.displayAuthorization ?: return
+        attendanceDisplayJob?.cancel()
+        attendanceDisplayJob = viewModelScope.launch {
+            authorization.awaitEnd()
+            recheckOfflineSnapshotAccess()
         }
     }
 

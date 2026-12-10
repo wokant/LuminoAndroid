@@ -25,6 +25,14 @@ import com.wokant.luminostudy.studentdashboard.data.OfflineAcademicContextResolv
 import com.wokant.luminostudy.studentdashboard.data.DisabledOfflineAcademicContextResolver
 import com.wokant.luminostudy.studentdashboard.data.remote.StudentDashboardApi
 import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAcademicYearNameDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAcademicContextClassroomDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAcademicContextEnrollmentDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAttendanceItemDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAttendanceResponseDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAttendanceSummaryDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAttendanceTeachingAssignmentDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentGradeAcademicPeriodDto
+import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentSubjectDto
 import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentScheduleClassroomDto
 import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentScheduleDto
 import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentScheduleSubjectDto
@@ -277,6 +285,148 @@ class OfflinePersistenceInstrumentedTest {
 
         val otherPeriod = OfflinePartition(context, OfflineModule.GRADES, "123e4567-e89b-42d3-a456-426614174001")
         assertNull(store.read(otherPeriod))
+    }
+
+    @Test
+    fun newStoreRequiresOnlineRevalidationBeforeReadingPersistedAttendanceGrants() = runBlocking {
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val baseModules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+        store.acceptAndStoreIssuedGrant(
+            grantSigner.issueForModules(context, baseModules, time.wallClockMillis() / 1000),
+            jwks, context.userId, context.institutionId, context.role, context.deviceThumbprint,
+            baseModules, expectedContext = context,
+        )
+        val periods = listOf("123e4567-e89b-42d3-a456-426614174111", "123e4567-e89b-42d3-a456-426614174112")
+        periods.forEach { period ->
+            store.acceptAndStoreIssuedGrant(
+                grantSigner.issueForModules(context, setOf(OfflineModule.ATTENDANCE), time.wallClockMillis() / 1000, academicPeriodId = period),
+                jwks, context.userId, context.institutionId, context.role, context.deviceThumbprint,
+                setOf(OfflineModule.ATTENDANCE), expectedAcademicPeriodId = period, expectedContext = context,
+            )
+        }
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(OfflineTrustedJwksSource {
+            TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        }), TestOfflineDenialMarker())
+        assertNull("Multiple signed Attendance periods must not choose a default", reopened.uniqueAuthorizedPeriod(context, OfflineModule.ATTENDANCE))
+        assertTrue(periods.all { reopened.authorizedGrantId(OfflinePartition(context, OfflineModule.ATTENDANCE, it)) != null })
+
+        val exact = OfflinePartition(context, OfflineModule.ATTENDANCE, periods.first())
+        assertFalse("A process restart must not reactivate a stored grant", reopened.activateFromStoredGrant(exact))
+        assertNull(reopened.read(exact))
+
+        reopened.acceptAndStoreIssuedGrant(
+            grantSigner.issueForModules(context, setOf(OfflineModule.ATTENDANCE), time.wallClockMillis() / 1000, academicPeriodId = periods.first()),
+            jwks, context.userId, context.institutionId, context.role, context.deviceThumbprint,
+            setOf(OfflineModule.ATTENDANCE), expectedGeneration = reopened.captureWriteGeneration(),
+            expectedAcademicPeriodId = periods.first(), expectedContext = context,
+        )
+        assertTrue(reopened.activateFromStoredGrant(exact))
+        reopened.save(exact, "SYNTHETIC_ATTENDANCE_PERIOD_1".toByteArray(), time.wallClockMillis())
+        assertArrayEquals("SYNTHETIC_ATTENDANCE_PERIOD_1".toByteArray(), reopened.read(exact)?.allowlistedPayload)
+        val unauthorized = OfflinePartition(context, OfflineModule.ATTENDANCE, "123e4567-e89b-42d3-a456-426614174113")
+        assertFalse(reopened.activateFromStoredGrant(unauthorized))
+        assertNull(reopened.read(unauthorized))
+    }
+
+    @Test
+    fun attendanceScopeRejectsWrongPeriodOrContextAndExpiresWithoutRenewal() = runBlocking {
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val period = "123e4567-e89b-42d3-a456-426614174111"
+        val signed = grantSigner.issueForModules(context, setOf(OfflineModule.ATTENDANCE), time.wallClockMillis() / 1000, academicPeriodId = period)
+        assertThrows(OfflineGrantRejectedException::class.java) {
+            runBlocking {
+                store.acceptAndStoreIssuedGrant(signed, jwks, context.userId, context.institutionId, context.role,
+                    context.deviceThumbprint, setOf(OfflineModule.ATTENDANCE),
+                    expectedAcademicPeriodId = "123e4567-e89b-42d3-a456-426614174112", expectedContext = context)
+            }
+        }
+        val wrongContext = context.copy(sessionId = "123e4567-e89b-42d3-a456-426614174099")
+        assertThrows(OfflineGrantRejectedException::class.java) {
+            runBlocking {
+                store.acceptAndStoreIssuedGrant(signed, jwks, context.userId, context.institutionId, context.role,
+                    context.deviceThumbprint, setOf(OfflineModule.ATTENDANCE),
+                    expectedAcademicPeriodId = period, expectedContext = wrongContext)
+            }
+        }
+        store.acceptAndStoreIssuedGrant(signed, jwks, context.userId, context.institutionId, context.role,
+            context.deviceThumbprint, setOf(OfflineModule.ATTENDANCE), expectedAcademicPeriodId = period, expectedContext = context)
+        val partition = OfflinePartition(context, OfflineModule.ATTENDANCE, period)
+        assertEquals(period, store.uniqueAuthorizedPeriod(context, OfflineModule.ATTENDANCE))
+        assertNotNull(store.authorizedGrantId(partition))
+        time.advance(8 * 60 * 60 * 1000L)
+        assertNull(store.uniqueAuthorizedPeriod(context, OfflineModule.ATTENDANCE))
+        assertNull(store.authorizedGrantId(partition))
+        assertFalse(store.activateFromStoredGrant(partition))
+    }
+
+    @Test
+    fun activeOfflineContextUsesOnlyUniqueAuthorizedSignedPeriod() = runBlocking {
+        val period = attendanceDto().periods.single().id
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        store.acceptAndStoreIssuedGrant(
+            grantSigner.issueForModules(context, setOf(OfflineModule.ATTENDANCE), time.wallClockMillis() / 1000, academicPeriodId = period),
+            jwks, context.userId, context.institutionId, context.role, context.deviceThumbprint,
+            setOf(OfflineModule.ATTENDANCE), expectedAcademicPeriodId = period, expectedContext = context,
+        )
+        val partition = OfflinePartition(context, OfflineModule.ATTENDANCE, period)
+        assertTrue(store.activateFromStoredGrant(partition))
+        val payload = com.wokant.luminostudy.studentdashboard.data.OfflineAcademicSnapshotCodec
+            .encodeAttendance(attendanceDto(), period, "123e4567-e89b-42d3-a456-426614174104")
+        store.save(partition, payload, time.wallClockMillis())
+        val resolver = object : OfflineAcademicContextResolver {
+            override suspend fun currentFor(request: StudentDashboardContext) = context.takeIf { request.schoolId == it.institutionId }
+            override suspend fun isOfflineOnly(request: StudentDashboardContext) = true
+        }
+        val api = AcademicApiFixture()
+        val repository = StudentDashboardRemoteRepository(api, store, resolver)
+        val restored = repository.loadAttendanceSnapshot(
+            StudentDashboardContext(context.institutionId),
+            com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters(),
+        ).getOrThrow()
+        assertTrue(restored.status.offline)
+        assertEquals(period, restored.value.periods.single().id)
+        assertEquals("2026-03-02", restored.value.items.single().attendanceDate)
+        assertEquals(0, api.otherRequests)
+
+        val secondPeriod = "123e4567-e89b-42d3-a456-426614174112"
+        store.acceptAndStoreIssuedGrant(
+            grantSigner.issueForModules(context, setOf(OfflineModule.ATTENDANCE), time.wallClockMillis() / 1000, academicPeriodId = secondPeriod),
+            jwks, context.userId, context.institutionId, context.role, context.deviceThumbprint,
+            setOf(OfflineModule.ATTENDANCE), expectedAcademicPeriodId = secondPeriod, expectedContext = context,
+        )
+        assertTrue(repository.loadAttendanceSnapshot(
+            StudentDashboardContext(context.institutionId),
+            com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters(),
+        ).isFailure)
+        assertEquals(0, api.otherRequests)
+    }
+
+    @Test
+    fun attendanceRevocationBlocksBeforePurgeAndSurvivesStoreRecreation() = runBlocking {
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val period = "123e4567-e89b-42d3-a456-426614174111"
+        store.acceptAndStoreIssuedGrant(
+            grantSigner.issueForModules(context, setOf(OfflineModule.ATTENDANCE), time.wallClockMillis() / 1000, academicPeriodId = period),
+            jwks, context.userId, context.institutionId, context.role, context.deviceThumbprint,
+            setOf(OfflineModule.ATTENDANCE), expectedAcademicPeriodId = period, expectedContext = context,
+        )
+        val partition = OfflinePartition(context, OfflineModule.ATTENDANCE, period)
+        assertTrue(store.activateFromStoredGrant(partition))
+        store.save(partition, "SYNTHETIC_REVOKED_ATTENDANCE".toByteArray(), time.wallClockMillis())
+        provider.failRecordKeyDeletion = true
+        assertThrows(OfflinePersistenceUnavailableException::class.java) {
+            runBlocking { store.invalidateScope(partition) }
+        }
+        assertNotNull(database.grants().find("lumino-offline-authorization-blocked-v1"))
+
+        provider.failRecordKeyDeletion = false
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(OfflineTrustedJwksSource {
+            TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        }), TestOfflineDenialMarker())
+        assertNull(reopened.restoreStoredGrant(context))
+        assertFalse(reopened.activateFromStoredGrant(partition))
+        assertNull(reopened.read(partition))
+        assertNotNull(database.grants().find("lumino-offline-authorization-blocked-v1"))
     }
 
     @Test
@@ -1136,6 +1286,70 @@ class OfflinePersistenceInstrumentedTest {
     }
 
     @Test
+    fun attendanceRepositoryPersistsAllowlistAndUsesCacheOnlyForTransientFailures() = runBlocking {
+        val requestContext = StudentDashboardContext(context.institutionId)
+        val periodId = attendanceDto().periods.single().id
+        val attendancePartition = OfflinePartition(context, OfflineModule.ATTENDANCE, periodId)
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        store.acceptAndStoreIssuedGrant(
+            grantSigner.issueForModules(context, setOf(OfflineModule.ATTENDANCE), time.wallClockMillis() / 1000, academicPeriodId = periodId),
+            jwks, context.userId, context.institutionId, context.role, context.deviceThumbprint,
+            setOf(OfflineModule.ATTENDANCE), expectedAcademicPeriodId = periodId, expectedContext = context,
+        )
+        store.activateFromStoredGrant(attendancePartition)
+        val api = AcademicApiFixture().apply { attendanceBody = attendanceDto() }
+        val grantCoordinator = object : OfflineGrantCoordinator {
+            override suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: com.wokant.luminostudy.auth.domain.model.MobileRole) = false
+            override suspend fun authorizeOnlineScope(context: OfflineContext, module: OfflineModule, academicPeriodId: String) =
+                context == this@OfflinePersistenceInstrumentedTest.context && module == OfflineModule.ATTENDANCE && academicPeriodId == periodId && store.activateFromStoredGrant(attendancePartition)
+            override fun clearContext() = Unit
+        }
+        val repository = StudentDashboardRemoteRepository(api, store, OfflineAcademicContextResolver { context }, grantCoordinator)
+
+        val online = repository.loadAttendanceSnapshot(
+            requestContext,
+            com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters(academicPeriodId = periodId),
+        ).getOrThrow()
+        assertFalse(online.status.offline)
+        assertEquals("ABSENT", online.value.items.single().status)
+        assertEquals(1, database.envelopes().all().size)
+        val atRest = database.envelopes().all().single().ciphertext.toString(Charsets.ISO_8859_1)
+        assertFalse(atRest.contains("ATTENDANCE_PRIVATE_NOTE_CANARY"))
+        assertFalse(atRest.contains("ATTENDANCE_PRIVATE_TEACHER_CANARY"))
+        assertFalse(atRest.contains("Synthetic Mathematics"))
+
+        api.offline = true
+        val cached = repository.loadAttendanceSnapshot(
+            requestContext,
+            com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters(academicPeriodId = periodId),
+        ).getOrThrow()
+        assertTrue(cached.status.offline)
+        assertEquals("2026-03-02", cached.value.items.single().attendanceDate)
+        assertNull(cached.value.items.single().note)
+        assertEquals("", cached.value.items.single().teacherName)
+
+        api.offline = false
+        api.attendanceCode = 503
+        val staleOnServiceFailure = repository.loadAttendanceSnapshot(
+            requestContext,
+            com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters(academicPeriodId = periodId),
+        ).getOrThrow()
+        assertTrue(staleOnServiceFailure.status.offline)
+        assertEquals("ABSENT", staleOnServiceFailure.value.items.single().status)
+
+        api.attendanceCode = 401
+        val unauthorized = repository.loadAttendanceSnapshot(
+            requestContext,
+            com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters(academicPeriodId = periodId),
+        )
+        assertEquals(
+            com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Unauthorized,
+            (unauthorized.exceptionOrNull() as com.wokant.luminostudy.studentdashboard.data.StudentDashboardException).failure,
+        )
+        assertNull(store.read(attendancePartition))
+    }
+
+    @Test
     fun productionDisabledContextResolverLeavesOnlineBehaviorAndPersistenceOff() = runBlocking {
         val requestContext = StudentDashboardContext(context.institutionId)
         val api = AcademicApiFixture().apply { subjectsBody = listOf(subjectDto()) }
@@ -1572,14 +1786,40 @@ class OfflinePersistenceInstrumentedTest {
         ),
     )
 
+    private fun attendanceDto() = ApiStudentAttendanceResponseDto(
+        enrollment = ApiStudentAcademicContextEnrollmentDto(
+            id = "123e4567-e89b-42d3-a456-426614174110",
+            academicYear = ApiStudentAcademicYearNameDto("123e4567-e89b-42d3-a456-426614174104", "2026"),
+            classroom = ApiStudentAcademicContextClassroomDto("123e4567-e89b-42d3-a456-426614174103", "Synthetic Classroom", "9"),
+        ),
+        academicYear = ApiStudentAcademicYearNameDto("123e4567-e89b-42d3-a456-426614174104", "2026"),
+        periods = listOf(ApiStudentGradeAcademicPeriodDto(
+            "123e4567-e89b-42d3-a456-426614174111", "P1", "2026-01-01", "2026-06-30", false,
+        )),
+        items = listOf(ApiStudentAttendanceItemDto(
+            id = "123e4567-e89b-42d3-a456-426614174112",
+            attendanceDate = "2026-03-02T00:00:00Z",
+            status = "ABSENT",
+            note = "ATTENDANCE_PRIVATE_NOTE_CANARY",
+            teachingAssignment = ApiStudentAttendanceTeachingAssignmentDto(
+                id = "123e4567-e89b-42d3-a456-426614174106",
+                subject = ApiStudentSubjectDto("123e4567-e89b-42d3-a456-426614174107", "Synthetic Mathematics", "MAT-9"),
+                teacher = ApiStudentTeacherDto(ApiStudentTeacherUserDto("ATTENDANCE_PRIVATE_TEACHER_CANARY", "")),
+            ),
+        )),
+        summary = ApiStudentAttendanceSummaryDto(100.0, 94.0, 3.0, 2.0, 1.0, 98.0),
+    )
+
     private class AcademicApiFixture : StudentDashboardApi {
         var offline = false
         var subjectRequests = 0
         var otherRequests = 0
         var subjectsCode = 200
         var scheduleCode = 200
+        var attendanceCode = 200
         var subjectsBody: List<ApiStudentSubjectResponseDto> = emptyList()
         var scheduleBody: List<ApiStudentScheduleDto> = emptyList()
+        var attendanceBody: ApiStudentAttendanceResponseDto? = null
 
         override suspend fun subjects(schoolId: String, academicYearId: String?): Response<List<ApiStudentSubjectResponseDto>> {
             subjectRequests += 1
@@ -1589,7 +1829,10 @@ class OfflinePersistenceInstrumentedTest {
         override suspend fun dashboard(schoolId: String, academicYearId: String?): Nothing { otherRequests += 1; error("Unexpected dashboard request") }
         override suspend fun subjectDetail(schoolId: String, assignmentId: String): Nothing { otherRequests += 1; error("Unexpected subject detail request") }
         override suspend fun grades(schoolId: String, academicYearId: String?, academicPeriodId: String?): Nothing { otherRequests += 1; error("Unexpected grades request") }
-        override suspend fun attendance(schoolId: String, academicYearId: String?, from: String?, to: String?, academicPeriodId: String?, subjectId: String?, status: String?): Nothing { otherRequests += 1; error("Unexpected attendance request") }
+        override suspend fun attendance(schoolId: String, academicYearId: String?, from: String?, to: String?, academicPeriodId: String?, subjectId: String?, status: String?): Response<ApiStudentAttendanceResponseDto> {
+            otherRequests += 1
+            return respond(requireNotNull(attendanceBody), attendanceCode)
+        }
 
         private fun <T> respond(body: T, code: Int = 200): Response<T> {
             if (offline) throw IOException("Synthetic transport offline")

@@ -107,34 +107,112 @@ class StudentDashboardRemoteRepository @Inject constructor(
         return readOfflineGrades(context, academicPeriodId, CacheScope(partition, 0L))?.getOrNull()
     }
 
-    override suspend fun loadAttendance(context: StudentDashboardContext, filters: StudentAttendanceFilters) = if (
-        offlineContextResolver.isOfflineOnly(context)
-    ) Result.failure(StudentDashboardFailure.NetworkUnavailable.asException()) else try {
-        val response = api.attendance(
-            schoolId = context.schoolId,
-            academicYearId = context.academicYearId,
-            from = filters.from,
-            to = filters.to,
-            academicPeriodId = filters.academicPeriodId,
-            subjectId = filters.subjectId,
-            status = filters.status
-        )
-        when {
-            response.isSuccessful -> response.body()?.let { Result.success(it.toDomain()) }
-                ?: Result.failure(StudentDashboardFailure.InvalidResponse.asException())
-            response.code() == 401 -> Result.failure(StudentDashboardFailure.Unauthorized.asException())
-            response.code() == 403 -> Result.failure(StudentDashboardFailure.Forbidden.asException())
-            response.code() == 400 -> Result.failure(StudentDashboardFailure.InvalidResponse.asException())
-            else -> Result.failure(StudentDashboardFailure.RequestFailed.asException())
+    override suspend fun loadAttendance(context: StudentDashboardContext, filters: StudentAttendanceFilters) =
+        loadAttendanceSnapshot(context, filters).map { it.value }
+
+    override suspend fun readStoredAttendance(
+        context: StudentDashboardContext,
+        filters: StudentAttendanceFilters,
+    ): AcademicSnapshotResult<com.wokant.luminostudy.studentdashboard.domain.StudentAttendance>? {
+        if (filters.from != null || filters.to != null || filters.subjectId != null || filters.status != null) return null
+        val verifiedContext = runCatching { offlineContextResolver.currentFor(context) }.getOrNull() ?: return null
+        if (verifiedContext.institutionId != context.schoolId || verifiedContext.role != "STUDENT") return null
+        val periodId = filters.academicPeriodId ?: runCatching {
+            offlineSnapshotStore?.uniqueAuthorizedPeriod(verifiedContext, OfflineModule.ATTENDANCE)
+        }.getOrNull() ?: return null
+        val exactFilters = filters.copy(academicPeriodId = periodId)
+        val scope = cacheScope(context, OfflineModule.ATTENDANCE, periodId) ?: return null
+        return readOfflineAttendance(context, exactFilters, cacheableFilters = true, initialScope = scope)?.getOrNull()
+    }
+
+    override suspend fun loadAttendanceSnapshot(
+        context: StudentDashboardContext,
+        filters: StudentAttendanceFilters,
+    ): Result<AcademicSnapshotResult<com.wokant.luminostudy.studentdashboard.domain.StudentAttendance>> {
+        val cacheableFilters = filters.from == null && filters.to == null && filters.subjectId == null && filters.status == null
+        val offlineOnly = offlineContextResolver.isOfflineOnly(context)
+        val verifiedContext = offlineContextResolver.currentFor(context)
+        val requestedPeriod = filters.academicPeriodId ?: if (offlineOnly && cacheableFilters) {
+            verifiedContext?.let { offlineSnapshotStore?.uniqueAuthorizedPeriod(it, OfflineModule.ATTENDANCE) }
+        } else null
+        val effectiveFilters = filters.copy(academicPeriodId = requestedPeriod)
+        if (offlineOnly) {
+            if (!cacheableFilters || requestedPeriod == null) {
+                return Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
+            }
+            val scope = cacheScope(context, OfflineModule.ATTENDANCE, requestedPeriod)
+            return readOfflineAttendance(context, effectiveFilters, cacheableFilters, scope)
+                ?: Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
         }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: ApiFailure.NotConfigured) {
-        Result.failure(StudentDashboardFailure.RequestFailed.asException())
-    } catch (_: IOException) {
-        Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
-    } catch (_: Exception) {
-        Result.failure(StudentDashboardFailure.RequestFailed.asException())
+        // Grants bind ATTENDANCE to the exact signed academicPeriodId. Additional API filters
+        // are intentionally not persisted because the current contract does not sign them.
+        val scopeAuthorized = if (cacheableFilters && requestedPeriod != null && verifiedContext != null) {
+            try {
+                offlineGrantCoordinator.authorizeOnlineScope(verifiedContext, OfflineModule.ATTENDANCE, requestedPeriod)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+        } else false
+        val scope = if (scopeAuthorized) cacheScope(context, OfflineModule.ATTENDANCE, requestedPeriod) else null
+        return try {
+            val response = api.attendance(
+                schoolId = context.schoolId,
+                academicYearId = context.academicYearId,
+                from = effectiveFilters.from,
+                to = effectiveFilters.to,
+                academicPeriodId = effectiveFilters.academicPeriodId,
+                subjectId = effectiveFilters.subjectId,
+                status = effectiveFilters.status,
+            )
+            when {
+                response.isSuccessful -> response.body()?.let { body ->
+                    val value = body.toDomain()
+                    if (scope != null && requestedPeriod != null && cacheableFilters) {
+                        saveAttendance(scope, body, requestedPeriod, context.academicYearId)
+                    }
+                    Result.success(AcademicSnapshotResult(value, AcademicSnapshotStatus()))
+                } ?: Result.failure(StudentDashboardFailure.InvalidResponse.asException())
+                response.code() == 401 -> {
+                    offlineSnapshotStore?.blockAfterUnauthorizedDurably()
+                    Result.failure(StudentDashboardFailure.Unauthorized.asException())
+                }
+                response.code() == 403 -> {
+                    try {
+                        if (verifiedContext != null) {
+                            if (requestedPeriod != null) {
+                                offlineSnapshotStore?.invalidateForbidden(
+                                    OfflinePartition(verifiedContext, OfflineModule.ATTENDANCE, requestedPeriod),
+                                )
+                            } else {
+                                // A denied unscoped request has no exact period partition to retain safely.
+                                offlineSnapshotStore?.invalidateAll()
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        return Result.failure(failure)
+                    }
+                    Result.failure(StudentDashboardFailure.Forbidden.asException())
+                }
+                response.code() == 400 -> Result.failure(StudentDashboardFailure.InvalidResponse.asException())
+                response.code() == 429 || response.code() in 500..599 ->
+                    readOfflineAttendance(context, effectiveFilters, cacheableFilters, scope)
+                        ?: Result.failure(StudentDashboardFailure.RequestFailed.asException())
+                else -> Result.failure(StudentDashboardFailure.RequestFailed.asException())
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: ApiFailure.NotConfigured) {
+            Result.failure(StudentDashboardFailure.RequestFailed.asException())
+        } catch (_: IOException) {
+            readOfflineAttendance(context, effectiveFilters, cacheableFilters, scope)
+                ?: Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
+        } catch (_: Exception) {
+            Result.failure(StudentDashboardFailure.RequestFailed.asException())
+        }
     }
 
     override suspend fun loadSchedule(context: StudentDashboardContext): Result<List<DashboardScheduleItem>> =
@@ -333,6 +411,18 @@ class StudentDashboardRemoteRepository @Inject constructor(
 
     override suspend fun readStoredSchedule(context: StudentDashboardContext) = readOfflineSchedule(context, null)?.getOrNull()
 
+    private suspend fun saveAttendance(
+        scope: CacheScope,
+        body: com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAttendanceResponseDto,
+        academicPeriodId: String?,
+        academicYearId: String?,
+    ) {
+        runCatching {
+            val payload = OfflineAcademicSnapshotCodec.encodeAttendance(body, academicPeriodId, academicYearId)
+            offlineSnapshotStore?.save(scope.partition, payload, System.currentTimeMillis(), scope.writeGeneration)
+        }
+    }
+
     private suspend fun readOfflineSubjects(
         context: StudentDashboardContext,
         initialScope: CacheScope?,
@@ -367,6 +457,28 @@ class StudentDashboardRemoteRepository @Inject constructor(
         return Result.success(AcademicSnapshotResult(
             value,
             AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis, snapshot.displayAuthorization),
+        ))
+    }
+    private suspend fun readOfflineAttendance(
+        context: StudentDashboardContext,
+        filters: StudentAttendanceFilters,
+        cacheableFilters: Boolean,
+        initialScope: CacheScope?,
+    ): Result<AcademicSnapshotResult<com.wokant.luminostudy.studentdashboard.domain.StudentAttendance>>? {
+        if (!cacheableFilters) return null
+        val scope = initialScope ?: cacheScope(context, OfflineModule.ATTENDANCE, filters.academicPeriodId) ?: return null
+        val snapshot = runCatching { offlineSnapshotStore?.read(scope.partition) }.getOrNull() ?: return null
+        val value = runCatching {
+            OfflineAcademicSnapshotCodec.decodeAttendance(snapshot.allowlistedPayload, filters.academicPeriodId)
+        }.getOrNull() ?: return null
+        return Result.success(AcademicSnapshotResult(
+            value,
+            AcademicSnapshotStatus(
+                offline = true,
+                stale = snapshot.stale,
+                lastUpdatedEpochMillis = snapshot.lastUpdatedEpochMillis,
+                displayAuthorization = snapshot.displayAuthorization,
+            ),
         ))
     }
 }

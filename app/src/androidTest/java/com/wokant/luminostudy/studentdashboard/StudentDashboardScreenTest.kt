@@ -38,6 +38,10 @@ import com.wokant.luminostudy.studentdashboard.domain.DashboardTask
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboard
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardRepository
+import com.wokant.luminostudy.studentdashboard.domain.StudentAttendance
+import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters
+import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceSummary
+import com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotResult
 import com.wokant.luminostudy.studentdashboard.domain.LoadStudentDashboard
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardScreen
@@ -224,6 +228,7 @@ class StudentDashboardScreenTest {
     @Test
     fun reconnectRevisionRefreshesOnlyTheVisibleSubjectsModule() {
         var subjectRequests = 0
+        var attendanceRequests = 0
         val repository = object : StudentDashboardRepository {
             override suspend fun load(context: StudentDashboardContext): Result<StudentDashboard> = Result.success(syntheticDashboard())
             override suspend fun loadSubjectsSnapshot(context: StudentDashboardContext): Result<com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotResult<List<DashboardSubject>>> {
@@ -232,6 +237,13 @@ class StudentDashboardScreenTest {
                     syntheticDashboard().subjects,
                     com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus(),
                 ))
+            }
+            override suspend fun loadAttendanceSnapshot(
+                context: StudentDashboardContext,
+                filters: StudentAttendanceFilters,
+            ): Result<AcademicSnapshotResult<StudentAttendance>> {
+                attendanceRequests++
+                return Result.success(AcademicSnapshotResult(syntheticAttendance(), com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus()))
             }
         }
         val studentDashboardViewModel = StudentDashboardViewModel(LoadStudentDashboard(repository))
@@ -266,6 +278,76 @@ class StudentDashboardScreenTest {
         compose.runOnIdle { reconnectRevision = 1 }
         compose.waitUntil(timeoutMillis = 5_000) { subjectRequests == 2 }
         assertEquals("A single reconnect refresh should reload the visible module once", 2, subjectRequests)
+        assertEquals("Reconnect on another module must not refresh Attendance", 0, attendanceRequests)
+    }
+
+    @Test
+    fun reconnectRevisionRefreshesVisibleAttendanceWithSelectedFilters() {
+        val requestedFilters = mutableListOf<StudentAttendanceFilters>()
+        val repository = object : StudentDashboardRepository {
+            override suspend fun load(context: StudentDashboardContext): Result<StudentDashboard> = Result.success(syntheticDashboard())
+            override suspend fun loadAttendanceSnapshot(
+                context: StudentDashboardContext,
+                filters: StudentAttendanceFilters,
+            ): Result<AcademicSnapshotResult<StudentAttendance>> {
+                requestedFilters += filters
+                return Result.success(AcademicSnapshotResult(syntheticAttendance(), com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus()))
+            }
+        }
+        val viewModel = StudentDashboardViewModel(LoadStudentDashboard(repository))
+        val user = SessionUser(
+            id = "synthetic-user",
+            email = "synthetic@example.test",
+            firstName = "Synthetic",
+            lastName = "Student",
+            memberships = listOf(SchoolMembership("synthetic-school", "Synthetic School", setOf(MobileRole.STUDENT))),
+        )
+        val context = MobileContext("synthetic-school", MobileRole.STUDENT)
+        var reconnectRevision by mutableLongStateOf(0L)
+        var validatedRevision by mutableLongStateOf(0L)
+        compose.setContent {
+            LuminoStudyTheme {
+                RolePortalScreen(
+                    user = user,
+                    context = context,
+                    institution = user.memberships.single(),
+                    loginViewModel = LoginViewModel(SyntheticAuthRepository()),
+                    onChangeInstitution = {},
+                    onChangeRole = {},
+                    studentDashboardViewModel = viewModel,
+                    connectivityRefreshRevision = reconnectRevision,
+                    validatedNetworkRevision = validatedRevision,
+                )
+            }
+        }
+
+        compose.waitForIdle()
+        compose.onNodeWithTag("portal-nav-${R.string.nav_more}").performClick()
+        val attendanceLabel = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.nav_attendance)
+        compose.onNodeWithText(attendanceLabel).performClick()
+        compose.waitUntil(timeoutMillis = 5_000) { requestedFilters.size == 1 }
+
+        val selectedFilters = StudentAttendanceFilters(
+            from = "2026-01-01",
+            to = "2026-01-31",
+            academicPeriodId = "synthetic-period-2",
+            subjectId = "synthetic-subject-4",
+            status = "PRESENT",
+        )
+        viewModel.loadAttendance(context, selectedFilters)
+        compose.waitUntil(timeoutMillis = 5_000) { requestedFilters.size == 2 }
+
+        compose.runOnIdle { reconnectRevision = 1L }
+        compose.waitUntil(timeoutMillis = 5_000) { requestedFilters.size == 3 }
+        assertEquals("Reconnect must retain the active Attendance query", selectedFilters, requestedFilters.last())
+
+        // A revision that was not validated for the current network cannot refresh cached context.
+        compose.runOnIdle {
+            validatedRevision = 99L
+            reconnectRevision = 2L
+        }
+        compose.waitForIdle()
+        assertEquals("An unvalidated network revision must not trigger Attendance", 3, requestedFilters.size)
     }
 
     private fun syntheticDashboard() = StudentDashboard(
@@ -277,6 +359,14 @@ class StudentDashboardScreenTest {
         events = listOf(DashboardEvent("event-1", "Synthetic event", null, "2026-12-01T09:00:00Z", "2026-12-01T10:00:00Z", null)),
         gradeSummaries = listOf(DashboardGradeSummary("Term 1", "4.5")),
         grades = listOf(DashboardGrade("grade-1", "4.5", "Synthetic quiz", "5.0", "Term 1", "Synthetic Mathematics"))
+    )
+
+    private fun syntheticAttendance() = StudentAttendance(
+        hasActiveEnrollment = true,
+        academicYearName = "Synthetic 2026",
+        periods = emptyList(),
+        items = emptyList(),
+        summary = StudentAttendanceSummary(0.0, 0.0, 0.0, 0.0, 0.0, null),
     )
 
     private class SyntheticAuthRepository : AuthRepository {

@@ -5,6 +5,8 @@ import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
 import java.text.Normalizer
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -92,11 +94,48 @@ internal data class CachedGradeItem(
 @Serializable
 internal data class CachedGradeSummary(val periodId: String, val period: String, val weightedAverage: String)
 
+@Serializable
+internal data class CachedAttendance(
+    val version: Int,
+    val periods: List<CachedAttendancePeriod>,
+    val items: List<CachedAttendanceItem>,
+    val summary: CachedAttendanceSummary,
+)
+
+@Serializable
+internal data class CachedAttendancePeriod(
+    val id: String,
+    val name: String,
+    val startsOn: String,
+    val endsOn: String,
+    val isClosed: Boolean,
+)
+
+@Serializable
+internal data class CachedAttendanceItem(
+    val id: String,
+    val attendanceDate: String,
+    val status: String,
+    val subjectId: String,
+    val subjectName: String,
+)
+
+@Serializable
+internal data class CachedAttendanceSummary(
+    val total: Double,
+    val present: Double,
+    val absent: Double,
+    val late: Double,
+    val justified: Double,
+    val attendancePercentage: Double?,
+)
+
 internal object OfflineAcademicSnapshotCodec {
     private val json = Json { ignoreUnknownKeys = false; isLenient = false }
     private val canonicalUuid = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
     private val backendCivilTime = Regex("^1970-01-01T([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9])\\.000Z$")
     private val forbiddenCodePoints = setOf(0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069)
+    private val allowedAttendanceStatuses = setOf("PRESENT", "ABSENT", "LATE", "JUSTIFIED")
 
     fun encodeSubjects(items: List<com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentSubjectResponseDto>): ByteArray =
         json.encodeToString(CachedSubjects(items.map { item ->
@@ -240,6 +279,107 @@ internal object OfflineAcademicSnapshotCodec {
         )
     }
 
+    fun encodeAttendance(
+        response: com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentAttendanceResponseDto,
+        selectedPeriodId: String?,
+        selectedYearId: String?,
+    ): ByteArray {
+        val periodId = selectedPeriodId?.let { uuid(it).lowercase() }
+        val yearId = selectedYearId?.let { uuid(it).lowercase() }
+        val responseYear = response.academicYear?.id ?: response.enrollment?.academicYear?.id
+        if (yearId != null && responseYear != null && uuid(responseYear).lowercase() != yearId) {
+            throw IllegalArgumentException("Attendance snapshot context mismatch")
+        }
+        val rawPeriods = response.periods.filter { periodId == null || uuid(it.id).lowercase() == periodId }
+        require(rawPeriods.size == 1) { "Attendance period scope is ambiguous" }
+        val period = rawPeriods.single()
+        val cachedPeriod = CachedAttendancePeriod(
+            id = uuid(period.id).lowercase(),
+            name = bounded(period.name, 50),
+            startsOn = civilDate(period.startsOn),
+            endsOn = civilDate(period.endsOn),
+            isClosed = period.isClosed,
+        )
+        require(cachedPeriod.startsOn <= cachedPeriod.endsOn)
+        val items = response.items.map { item ->
+            require(allowedAttendanceStatuses.contains(item.status))
+            val attendanceDate = attendanceCivilDate(item.attendanceDate)
+            require(attendanceDate in cachedPeriod.startsOn..cachedPeriod.endsOn)
+            CachedAttendanceItem(
+                id = uuid(item.id).lowercase(),
+                attendanceDate = attendanceDate,
+                status = item.status,
+                subjectId = uuid(item.teachingAssignment.subject.id).lowercase(),
+                subjectName = bounded(item.teachingAssignment.subject.name, 120),
+            )
+        }
+        val summary = response.summary
+        val counts = listOf(summary.total, summary.present, summary.absent, summary.late, summary.justified)
+        require(counts.all { it.isFinite() && it >= 0.0 })
+        require(summary.attendancePercentage == null || (summary.attendancePercentage.isFinite() && summary.attendancePercentage in 0.0..100.0))
+        return json.encodeToString(CachedAttendance(
+            version = 1,
+            periods = listOf(cachedPeriod),
+            items = items,
+            summary = CachedAttendanceSummary(
+                summary.total,
+                summary.present,
+                summary.absent,
+                summary.late,
+                summary.justified,
+                summary.attendancePercentage,
+            ),
+        )).toByteArray(Charsets.UTF_8)
+    }
+
+    fun decodeAttendance(
+        bytes: ByteArray,
+        expectedPeriodId: String?,
+    ): com.wokant.luminostudy.studentdashboard.domain.StudentAttendance {
+        val cached = json.decodeFromString<CachedAttendance>(bytes.decodeToString())
+        require(cached.version == 1 && cached.periods.size == 1)
+        val period = cached.periods.single()
+        require(uuid(period.id).lowercase() == period.id)
+        val periodStart = civilDate(period.startsOn)
+        val periodEnd = civilDate(period.endsOn)
+        require(periodStart <= periodEnd)
+        if (expectedPeriodId != null) require(uuid(expectedPeriodId).lowercase() == period.id)
+        val items = cached.items.map { item ->
+            require(uuid(item.id).lowercase() == item.id && uuid(item.subjectId).lowercase() == item.subjectId)
+            require(allowedAttendanceStatuses.contains(item.status))
+            val attendanceDate = civilDate(item.attendanceDate)
+            require(attendanceDate in periodStart..periodEnd)
+            com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceItem(
+                id = item.id,
+                attendanceDate = attendanceDate,
+                status = item.status,
+                note = null,
+                subjectName = bounded(item.subjectName, 120),
+                teacherName = "",
+            )
+        }
+        val counts = listOf(cached.summary.total, cached.summary.present, cached.summary.absent, cached.summary.late, cached.summary.justified)
+        require(counts.all { it.isFinite() && it >= 0.0 })
+        require(cached.summary.attendancePercentage == null ||
+            (cached.summary.attendancePercentage.isFinite() && cached.summary.attendancePercentage in 0.0..100.0))
+        return com.wokant.luminostudy.studentdashboard.domain.StudentAttendance(
+            hasActiveEnrollment = true,
+            academicYearName = null,
+            periods = listOf(com.wokant.luminostudy.studentdashboard.domain.StudentAcademicPeriod(
+                period.id, bounded(period.name, 50), period.isClosed,
+            )),
+            items = items,
+            summary = com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceSummary(
+                cached.summary.total,
+                cached.summary.present,
+                cached.summary.absent,
+                cached.summary.late,
+                cached.summary.justified,
+                cached.summary.attendancePercentage,
+            ),
+        )
+    }
+
     private fun civilTime(value: String): String {
         val match = backendCivilTime.matchEntire(value) ?: throw IllegalArgumentException("Schedule wire time is not canonical")
         return "${match.groupValues[1]}:${match.groupValues[2]}:${match.groupValues[3]}"
@@ -264,6 +404,15 @@ internal object OfflineAcademicSnapshotCodec {
     private fun civilDate(value: String): String = value.also {
         require(Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").matches(it))
         LocalDate.parse(it)
+    }
+
+    private fun attendanceCivilDate(value: String): String {
+        if (Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").matches(value)) {
+            return LocalDate.parse(value).toString()
+        }
+        val timestamp = OffsetDateTime.parse(value)
+        require(timestamp.offset == ZoneOffset.UTC && timestamp.toLocalTime() == java.time.LocalTime.MIDNIGHT)
+        return timestamp.toLocalDate().toString()
     }
 
     private fun decimal(value: String, precision: Int, scale: Int): String = value.also {

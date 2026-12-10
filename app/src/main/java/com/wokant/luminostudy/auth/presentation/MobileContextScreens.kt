@@ -465,11 +465,13 @@ fun RolePortalScreen(
 
     LaunchedEffect(connectivityRefreshRevision) {
         if (connectivityRefreshRevision == 0L || context.role != MobileRole.STUDENT) return@LaunchedEffect
-        studentDashboardViewModel?.confirmOnlineContext(validatedNetworkRevision)
+        val onlineContextVerified = studentDashboardViewModel?.confirmOnlineContext(validatedNetworkRevision) == true
+        if (!onlineContextVerified) return@LaunchedEffect
         if (showingMore) return@LaunchedEffect
         when (currentDestination.title) {
             SubjectsDestination.title -> studentDashboardViewModel?.loadSubjects(context)
             ScheduleDestination.title -> studentDashboardViewModel?.loadSchedule(context)
+            AttendanceDestination.title -> studentDashboardViewModel?.refreshActiveAttendance(context)
         }
     }
 

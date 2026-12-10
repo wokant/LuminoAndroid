@@ -108,7 +108,7 @@ class BackendOfflineGrantCoordinator @Inject constructor(
         module: OfflineModule,
         academicPeriodId: String,
     ): Boolean {
-        if (module != OfflineModule.GRADES || context.role != MobileRole.STUDENT.name ||
+        if (module !in setOf(OfflineModule.GRADES, OfflineModule.ATTENDANCE) || context.role != MobileRole.STUDENT.name ||
             contextStore.read(context.userId) != MobileContext(context.institutionId, MobileRole.STUDENT) ||
             deviceKeys.devicePublicJwk().thumbprint != context.deviceThumbprint
         ) return false

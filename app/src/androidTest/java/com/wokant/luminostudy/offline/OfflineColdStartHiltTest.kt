@@ -766,6 +766,12 @@ internal class SyntheticGrantSigner {
         """{"module":"grades","methods":["GET"],"filters":{"academicPeriodId":"$periodId"}}""",
     )
 
+    fun issueAttendance(context: OfflineContext, periodId: String, issuedAtSeconds: Long): String = issueWithModules(
+        context,
+        issuedAtSeconds,
+        """{"module":"attendance","methods":["GET"],"filters":{"academicPeriodId":"$periodId"}}""",
+    )
+
     private fun issueWithModules(context: OfflineContext, issuedAtSeconds: Long, modules: String): String {
         val header = base64Url("""{"alg":"ES256","kid":"$kid","typ":"lumino-offline-grant+jwt"}""".toByteArray())
         val claims = """{"iss":"lumino-backend","aud":"lumino-mobile-offline","v":1,"jti":"${UUID.randomUUID()}","iat":$issuedAtSeconds,"nbf":$issuedAtSeconds,"exp":${issuedAtSeconds + 28_800},"sub":"${context.userId}","sid":"${context.sessionId}","cnf":{"jkt":"${context.deviceThumbprint}"},"schoolId":"${context.institutionId}","role":"STUDENT","studentId":"${context.studentId}","authVersion":${context.authVersion},"contextRevision":"${context.contextRevision}","modules":[$modules],"scope":"READ_ONLY_LOCAL"}"""
