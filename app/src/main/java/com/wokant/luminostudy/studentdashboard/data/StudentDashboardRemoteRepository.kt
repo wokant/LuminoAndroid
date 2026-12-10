@@ -35,17 +35,33 @@ class StudentDashboardRemoteRepository @Inject constructor(
         context: StudentDashboardContext,
         academicPeriodId: String?,
     ): Result<AcademicSnapshotResult<com.wokant.luminostudy.studentdashboard.domain.StudentGrades>> {
-        val scope = academicPeriodId?.let { cacheScope(context, OfflineModule.GRADES, it) }
-        if (offlineContextResolver.isOfflineOnly(context)) {
-            return readOfflineGrades(context, academicPeriodId, scope)
+        val offlineOnly = offlineContextResolver.isOfflineOnly(context)
+        val verifiedContext = offlineContextResolver.currentFor(context)
+        val requestedPeriod = academicPeriodId ?: if (offlineOnly) {
+            verifiedContext?.let { offlineSnapshotStore?.uniqueAuthorizedPeriod(it, OfflineModule.GRADES) }
+        } else null
+        if (offlineOnly) {
+            if (requestedPeriod == null) return Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
+            val scope = cacheScope(context, OfflineModule.GRADES, requestedPeriod)
+            return readOfflineGrades(context, requestedPeriod, scope)
                 ?: Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
         }
+        if (academicPeriodId != null && verifiedContext != null) {
+            try {
+                offlineGrantCoordinator.authorizeOnlineScope(verifiedContext, OfflineModule.GRADES, academicPeriodId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Online Grades remain available; no new snapshot is written without a valid grant.
+            }
+        }
+        val scope = academicPeriodId?.let { cacheScope(context, OfflineModule.GRADES, it) }
         return try {
             val response = api.grades(context.schoolId, context.academicYearId, academicPeriodId)
             when {
                 response.isSuccessful -> response.body()?.let { body ->
                     val value = body.toDomain()
-                    scope?.let { cache -> saveGrades(cache, body, requireNotNull(academicPeriodId), context.academicYearId) }
+                    scope?.let { saveGrades(it, body, requireNotNull(academicPeriodId), context.academicYearId) }
                     Result.success(AcademicSnapshotResult(value, AcademicSnapshotStatus()))
                 } ?: Result.failure(StudentDashboardFailure.InvalidResponse.asException())
                 response.code() == 401 -> {
@@ -80,8 +96,34 @@ class StudentDashboardRemoteRepository @Inject constructor(
         }
     }
 
+    override suspend fun readStoredGrades(
+        context: StudentDashboardContext,
+        academicPeriodId: String,
+    ): AcademicSnapshotResult<com.wokant.luminostudy.studentdashboard.domain.StudentGrades>? {
+        if (academicPeriodId.isBlank()) return null
+        val verifiedContext = runCatching { offlineContextResolver.currentFor(context) }.getOrNull() ?: return null
+        if (verifiedContext.institutionId != context.schoolId || verifiedContext.role != "STUDENT") return null
+        val partition = OfflinePartition(verifiedContext, OfflineModule.GRADES, academicPeriodId)
+        return readOfflineGrades(context, academicPeriodId, CacheScope(partition, 0L))?.getOrNull()
+    }
+
     override suspend fun loadAttendance(context: StudentDashboardContext, filters: StudentAttendanceFilters) =
         loadAttendanceSnapshot(context, filters).map { it.value }
+
+    override suspend fun readStoredAttendance(
+        context: StudentDashboardContext,
+        filters: StudentAttendanceFilters,
+    ): AcademicSnapshotResult<com.wokant.luminostudy.studentdashboard.domain.StudentAttendance>? {
+        if (filters.from != null || filters.to != null || filters.subjectId != null || filters.status != null) return null
+        val verifiedContext = runCatching { offlineContextResolver.currentFor(context) }.getOrNull() ?: return null
+        if (verifiedContext.institutionId != context.schoolId || verifiedContext.role != "STUDENT") return null
+        val periodId = filters.academicPeriodId ?: runCatching {
+            offlineSnapshotStore?.uniqueAuthorizedPeriod(verifiedContext, OfflineModule.ATTENDANCE)
+        }.getOrNull() ?: return null
+        val exactFilters = filters.copy(academicPeriodId = periodId)
+        val scope = cacheScope(context, OfflineModule.ATTENDANCE, periodId) ?: return null
+        return readOfflineAttendance(context, exactFilters, cacheableFilters = true, initialScope = scope)?.getOrNull()
+    }
 
     override suspend fun loadAttendanceSnapshot(
         context: StudentDashboardContext,
@@ -319,6 +361,18 @@ class StudentDashboardRemoteRepository @Inject constructor(
 
     private data class CacheScope(val partition: OfflinePartition, val writeGeneration: Long)
 
+    private suspend fun saveGrades(
+        scope: CacheScope,
+        body: com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentGradesResponseDto,
+        academicPeriodId: String,
+        academicYearId: String?,
+    ) {
+        runCatching {
+            val payload = OfflineAcademicSnapshotCodec.encodeGrades(body, academicPeriodId, academicYearId)
+            offlineSnapshotStore?.save(scope.partition, payload, System.currentTimeMillis(), scope.writeGeneration)
+        }
+    }
+
     private suspend fun cacheScope(
         context: StudentDashboardContext,
         module: OfflineModule,
@@ -329,7 +383,7 @@ class StudentDashboardRemoteRepository @Inject constructor(
             val offlineContext = offlineContextResolver.currentFor(context) ?: return null
             if (offlineContext.institutionId != context.schoolId || offlineContext.role != "STUDENT") return null
             val partition = OfflinePartition(offlineContext, module, academicPeriodId = academicPeriodId)
-            if (!store.activateFromStoredGrant(partition)) return null
+            if (!store.activateAuthorizedPartition(partition)) return null
             CacheScope(partition, store.captureWriteGeneration())
         }.getOrNull()
 
@@ -353,17 +407,9 @@ class StudentDashboardRemoteRepository @Inject constructor(
         }
     }
 
-    private suspend fun saveGrades(
-        scope: CacheScope,
-        body: com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentGradesResponseDto,
-        academicPeriodId: String,
-        academicYearId: String?,
-    ) {
-        runCatching {
-            val payload = OfflineAcademicSnapshotCodec.encodeGrades(body, academicPeriodId, academicYearId)
-            offlineSnapshotStore?.save(scope.partition, payload, System.currentTimeMillis(), scope.writeGeneration)
-        }
-    }
+    override suspend fun readStoredSubjects(context: StudentDashboardContext) = readOfflineSubjects(context, null)?.getOrNull()
+
+    override suspend fun readStoredSchedule(context: StudentDashboardContext) = readOfflineSchedule(context, null)?.getOrNull()
 
     private suspend fun saveAttendance(
         scope: CacheScope,
@@ -384,7 +430,7 @@ class StudentDashboardRemoteRepository @Inject constructor(
         val scope = initialScope ?: cacheScope(context, OfflineModule.SUBJECTS) ?: return null
         val snapshot = runCatching { offlineSnapshotStore?.read(scope.partition) }.getOrNull() ?: return null
         val value = runCatching { OfflineAcademicSnapshotCodec.decodeSubjects(snapshot.allowlistedPayload) }.getOrNull() ?: return null
-        return Result.success(AcademicSnapshotResult(value, AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis)))
+        return Result.success(AcademicSnapshotResult(value, AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis, snapshot.displayAuthorization)))
     }
 
     private suspend fun readOfflineSchedule(
@@ -394,7 +440,7 @@ class StudentDashboardRemoteRepository @Inject constructor(
         val scope = initialScope ?: cacheScope(context, OfflineModule.SCHEDULE) ?: return null
         val snapshot = runCatching { offlineSnapshotStore?.read(scope.partition) }.getOrNull() ?: return null
         val value = runCatching { OfflineAcademicSnapshotCodec.decodeSchedule(snapshot.allowlistedPayload) }.getOrNull() ?: return null
-        return Result.success(AcademicSnapshotResult(value, AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis)))
+        return Result.success(AcademicSnapshotResult(value, AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis, snapshot.displayAuthorization)))
     }
 
     private suspend fun readOfflineGrades(
@@ -410,10 +456,9 @@ class StudentDashboardRemoteRepository @Inject constructor(
         }.getOrNull() ?: return null
         return Result.success(AcademicSnapshotResult(
             value,
-            AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis),
+            AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis, snapshot.displayAuthorization),
         ))
     }
-
     private suspend fun readOfflineAttendance(
         context: StudentDashboardContext,
         filters: StudentAttendanceFilters,
@@ -428,7 +473,12 @@ class StudentDashboardRemoteRepository @Inject constructor(
         }.getOrNull() ?: return null
         return Result.success(AcademicSnapshotResult(
             value,
-            AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis),
+            AcademicSnapshotStatus(
+                offline = true,
+                stale = snapshot.stale,
+                lastUpdatedEpochMillis = snapshot.lastUpdatedEpochMillis,
+                displayAuthorization = snapshot.displayAuthorization,
+            ),
         ))
     }
 }

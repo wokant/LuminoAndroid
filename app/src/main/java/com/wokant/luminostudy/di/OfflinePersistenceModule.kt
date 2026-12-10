@@ -8,6 +8,7 @@ import com.wokant.luminostudy.offline.BackendOfflineGrantCoordinator
 import com.wokant.luminostudy.offline.BackendOfflineGrantTrust
 import com.wokant.luminostudy.offline.ConfiguredOfflineGrantApi
 import com.wokant.luminostudy.offline.DisabledOfflineGrantCoordinator
+import com.wokant.luminostudy.offline.FileOfflineDenialMarker
 import com.wokant.luminostudy.offline.OfflineGrantApi
 import com.wokant.luminostudy.offline.OfflineGrantCoordinator
 import com.wokant.luminostudy.offline.AndroidOfflineTimeSource
@@ -100,11 +101,14 @@ object OfflinePersistenceModule {
     @Provides
     @Singleton
     fun snapshotStore(
+        @ApplicationContext context: Context,
         database: OfflinePersistenceDatabase,
         keyStore: AndroidOfflineKeyStore,
         timeSource: OfflineTimeSource,
         grantVerifier: OfflineGrantVerifier,
-    ): OfflineSnapshotStore = OfflineSnapshotStore(database, keyStore, timeSource, grantVerifier)
+    ): OfflineSnapshotStore = OfflineSnapshotStore(
+        database, keyStore, timeSource, grantVerifier, FileOfflineDenialMarker(context.noBackupFilesDir),
+    )
 
     private fun isIsolatedPhysicalDevDebug(context: Context): Boolean =
         BuildConfig.FLAVOR == "dev" && BuildConfig.BUILD_TYPE == "debug" &&

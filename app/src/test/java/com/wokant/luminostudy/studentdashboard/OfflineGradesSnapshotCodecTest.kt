@@ -19,17 +19,18 @@ import com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentTeacherUser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class OfflineGradesSnapshotCodecTest {
     @Test
-    fun allowlistOmitsCommentAssessmentTitleTeacherAndClassroom() {
+    fun allowlistOmitsAssessmentNameCommentTeacherAndClassroom() {
         val bytes = OfflineAcademicSnapshotCodec.encodeGrades(fixture(), PERIOD_ID, YEAR_ID)
         val payload = bytes.decodeToString()
 
         assertFalse(payload.contains("PRIVATE_COMMENT_CANARY"))
-        assertFalse(payload.contains("PRIVATE_ASSESSMENT_TITLE"))
+        assertFalse(payload.contains("Examen bimestral de Matemáticas"))
         assertFalse(payload.contains("PRIVATE_TEACHER_NAME"))
         assertFalse(payload.contains("Class 9A"))
 
@@ -42,6 +43,31 @@ class OfflineGradesSnapshotCodecTest {
         assertEquals("", restored.items.single().teacherName)
         assertNull(restored.items.single().comment)
         assertEquals("4.25", restored.summaries.single().weightedAverage)
+    }
+
+    @Test
+    fun assessmentNamesNeverPersistRegardlessOfContent() {
+        val longLabel = "A".repeat(121)
+        val cases = listOf(
+            "Examen bimestral de Matemáticas",
+            "student@example.invalid",
+            "https://example.invalid/test",
+            "+1 (555) 123-4567",
+            longLabel,
+        )
+
+        cases.forEach { label ->
+            val bytes = OfflineAcademicSnapshotCodec.encodeGrades(
+                fixture().copy(items = listOf(fixture().items.single().copy(
+                    assessment = fixture().items.single().assessment.copy(name = label),
+                ))),
+                PERIOD_ID,
+                YEAR_ID,
+            )
+            val payload = bytes.decodeToString()
+            assertFalse(payload.contains(label))
+            assertEquals("", OfflineAcademicSnapshotCodec.decodeGrades(bytes, PERIOD_ID).items.single().assessmentName)
+        }
     }
 
     @Test
@@ -75,7 +101,7 @@ class OfflineGradesSnapshotCodecTest {
             ),
             assessment = ApiStudentGradeAssessmentDto(
                 id = ASSESSMENT_ID,
-                name = "PRIVATE_ASSESSMENT_TITLE",
+                name = "Examen bimestral de Matemáticas",
                 createdAt = "2026-03-15T12:00:00Z",
                 weight = "20.00",
                 maxScore = "5.00",

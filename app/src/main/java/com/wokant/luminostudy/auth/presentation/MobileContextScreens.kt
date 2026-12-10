@@ -99,7 +99,10 @@ import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardView
 import com.wokant.luminostudy.studentdashboard.presentation.StudentGradesScreen
 import com.wokant.luminostudy.studentdashboard.presentation.StudentAttendanceScreen
 import com.wokant.luminostudy.studentdashboard.presentation.StudentScheduleScreen
+import com.wokant.luminostudy.studentdashboard.presentation.StudentScheduleUiState
+import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectDetailUiState
 import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectsScreen
+import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectsUiState
 
 @Composable
 fun MobileContextLoadingScreen() {
@@ -307,6 +310,28 @@ private fun RoleOption(role: MobileRole, onSelect: () -> Unit) {
 }
 
 @Composable
+fun ConnectionRequiredScreen(
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(stringResource(R.string.connection_required_title), style = MaterialTheme.typography.headlineSmall)
+        Text(
+            stringResource(R.string.connection_required_message),
+            style = MaterialTheme.typography.bodyLarge,
+            textAlign = TextAlign.Center,
+        )
+        Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.retry_connection))
+        }
+    }
+}
+
+@Composable
 fun ContextUnavailableScreen(
     message: Int,
     retryable: Boolean,
@@ -383,6 +408,9 @@ fun RolePortalScreen(
     onChangeRole: () -> Unit,
     studentDashboardViewModel: StudentDashboardViewModel? = null,
     connectivityRefreshRevision: Long = 0,
+    validatedNetworkRevision: Long = 0,
+    offlineVerificationRequired: Boolean = false,
+    onRetryConnection: () -> Unit = {},
 ) {
     val primaryDestinations = remember(context.role) {
         when (context.role) {
@@ -436,10 +464,14 @@ fun RolePortalScreen(
     }
 
     LaunchedEffect(connectivityRefreshRevision) {
-        if (connectivityRefreshRevision == 0L || showingMore || context.role != MobileRole.STUDENT) return@LaunchedEffect
+        if (connectivityRefreshRevision == 0L || context.role != MobileRole.STUDENT) return@LaunchedEffect
+        val onlineContextVerified = studentDashboardViewModel?.confirmOnlineContext(validatedNetworkRevision) == true
+        if (!onlineContextVerified) return@LaunchedEffect
+        if (showingMore) return@LaunchedEffect
         when (currentDestination.title) {
             SubjectsDestination.title -> studentDashboardViewModel?.loadSubjects(context)
             ScheduleDestination.title -> studentDashboardViewModel?.loadSchedule(context)
+            AttendanceDestination.title -> studentDashboardViewModel?.refreshActiveAttendance(context)
         }
     }
 
@@ -610,12 +642,18 @@ fun RolePortalScreen(
             ) {
                 val subjectsState by studentDashboardViewModel.subjectsState.collectAsState()
                 val detailState by studentDashboardViewModel.subjectDetailState.collectAsState()
+                val hideOffline = offlineVerificationRequired &&
+                    (subjectsState as? StudentSubjectsUiState.Success)?.snapshotStatus?.offline == true
                 StudentSubjectsScreen(
-                    subjectsState = subjectsState,
-                    detailState = detailState,
+                    subjectsState = if (hideOffline) StudentSubjectsUiState.NetworkUnavailable else subjectsState,
+                    detailState = if (hideOffline) StudentSubjectDetailUiState.Idle else detailState,
                     onOpenSubject = { assignmentId -> studentDashboardViewModel.loadSubjectDetail(context, assignmentId) },
                     onBack = { studentDashboardViewModel.clearSubjectDetail() },
-                    onRetrySubjects = { studentDashboardViewModel.loadSubjects(context) },
+                    onRetrySubjects = {
+                        if (offlineVerificationRequired || subjectsState == StudentSubjectsUiState.NetworkUnavailable) {
+                            onRetryConnection()
+                        } else studentDashboardViewModel.loadSubjects(context)
+                    },
                     onRetry = { assignmentId -> studentDashboardViewModel.loadSubjectDetail(context, assignmentId) },
                     modifier = Modifier.weight(1f)
                 )
@@ -624,9 +662,15 @@ fun RolePortalScreen(
                 currentDestination.title == ScheduleDestination.title && studentDashboardViewModel != null
             ) {
                 val scheduleState by studentDashboardViewModel.scheduleState.collectAsState()
+                val hideOffline = offlineVerificationRequired &&
+                    (scheduleState as? StudentScheduleUiState.Success)?.snapshotStatus?.offline == true
                 StudentScheduleScreen(
-                    state = scheduleState,
-                    onRetry = { studentDashboardViewModel.loadSchedule(context) },
+                    state = if (hideOffline) StudentScheduleUiState.NetworkUnavailable else scheduleState,
+                    onRetry = {
+                        if (offlineVerificationRequired || scheduleState == StudentScheduleUiState.NetworkUnavailable) {
+                            onRetryConnection()
+                        } else studentDashboardViewModel.loadSchedule(context)
+                    },
                     onClear = studentDashboardViewModel::clearSchedule,
                     modifier = Modifier.weight(1f)
                 )
