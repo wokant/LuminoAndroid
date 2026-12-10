@@ -16,6 +16,8 @@ import com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem
 import com.wokant.luminostudy.offline.OfflineModule
 import com.wokant.luminostudy.offline.OfflinePartition
 import com.wokant.luminostudy.offline.OfflineSnapshotStore
+import com.wokant.luminostudy.offline.OfflineGrantCoordinator
+import com.wokant.luminostudy.offline.DisabledOfflineGrantCoordinator
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import javax.inject.Inject
@@ -24,8 +26,9 @@ class StudentDashboardRemoteRepository @Inject constructor(
     private val api: StudentDashboardApi,
     private val offlineSnapshotStore: OfflineSnapshotStore?,
     private val offlineContextResolver: OfflineAcademicContextResolver = DisabledOfflineAcademicContextResolver(),
+    private val offlineGrantCoordinator: OfflineGrantCoordinator = DisabledOfflineGrantCoordinator(),
 ) : StudentDashboardRepository {
-    constructor(api: StudentDashboardApi) : this(api, null, DisabledOfflineAcademicContextResolver())
+    constructor(api: StudentDashboardApi) : this(api, null, DisabledOfflineAcademicContextResolver(), DisabledOfflineGrantCoordinator())
     override suspend fun loadGrades(context: StudentDashboardContext, academicPeriodId: String?) =
         loadGradesSnapshot(context, academicPeriodId).map { it.value }
 
@@ -269,11 +272,25 @@ class StudentDashboardRemoteRepository @Inject constructor(
     override suspend fun loadSnapshot(
         context: StudentDashboardContext,
     ): Result<AcademicSnapshotResult<StudentDashboard>> {
-        val scope = cacheScope(context, OfflineModule.DASHBOARD)
-        if (offlineContextResolver.isOfflineOnly(context)) {
+        val globalDashboard = context.academicYearId == null
+        val offlineOnly = offlineContextResolver.isOfflineOnly(context)
+        val verifiedContext = offlineContextResolver.currentFor(context)
+        if (offlineOnly) {
+            if (!globalDashboard) return Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
+            val scope = cacheScope(context, OfflineModule.DASHBOARD)
             return readOfflineDashboard(context, scope)
                 ?: Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
         }
+        val scopeAuthorized = if (globalDashboard && verifiedContext != null) {
+            try {
+                offlineGrantCoordinator.authorizeOnlineScope(verifiedContext, OfflineModule.DASHBOARD, null)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+        } else false
+        val scope = if (scopeAuthorized) cacheScope(context, OfflineModule.DASHBOARD) else null
         return try {
             val response = api.dashboard(context.schoolId, context.academicYearId)
             when {
@@ -288,7 +305,9 @@ class StudentDashboardRemoteRepository @Inject constructor(
                 }
                 response.code() == 403 -> {
                     try {
-                        scope?.let { offlineSnapshotStore?.invalidateForbidden(it.partition) }
+                        verifiedContext?.let {
+                            offlineSnapshotStore?.invalidateForbidden(OfflinePartition(it, OfflineModule.DASHBOARD))
+                        }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
@@ -298,8 +317,10 @@ class StudentDashboardRemoteRepository @Inject constructor(
                 }
                 response.code() == 400 -> Result.failure(StudentDashboardFailure.InvalidResponse.asException())
                 response.code() == 429 || response.code() in 500..599 ->
-                    readOfflineDashboard(context, scope)
-                        ?: Result.failure(StudentDashboardFailure.RequestFailed.asException())
+                    if (globalDashboard) {
+                        readOfflineDashboard(context, scope)
+                            ?: Result.failure(StudentDashboardFailure.RequestFailed.asException())
+                    } else Result.failure(StudentDashboardFailure.RequestFailed.asException())
                 else -> Result.failure(StudentDashboardFailure.RequestFailed.asException())
             }
         } catch (cancelled: CancellationException) {
@@ -307,8 +328,10 @@ class StudentDashboardRemoteRepository @Inject constructor(
         } catch (_: ApiFailure.NotConfigured) {
             Result.failure(StudentDashboardFailure.RequestFailed.asException())
         } catch (_: IOException) {
-            readOfflineDashboard(context, scope)
-                ?: Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
+            if (globalDashboard) {
+                readOfflineDashboard(context, scope)
+                    ?: Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
+            } else Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
         } catch (_: Exception) {
             Result.failure(StudentDashboardFailure.RequestFailed.asException())
         }

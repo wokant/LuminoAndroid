@@ -15,6 +15,8 @@ import com.wokant.luminostudy.auth.data.security.RefreshTokenStore
 import com.wokant.luminostudy.auth.data.security.SessionTokenManager
 import com.wokant.luminostudy.network.SessionAuthenticator
 import com.wokant.luminostudy.studentdashboard.data.StudentDashboardRemoteRepository
+import com.wokant.luminostudy.studentdashboard.data.StudentDashboardException
+import com.wokant.luminostudy.studentdashboard.data.OfflineDashboardSnapshotCodec
 import com.wokant.luminostudy.studentdashboard.data.OfflineAcademicContextResolver
 import com.wokant.luminostudy.studentdashboard.data.DisabledOfflineAcademicContextResolver
 import com.wokant.luminostudy.studentdashboard.data.remote.StudentDashboardApi
@@ -402,14 +404,17 @@ class OfflinePersistenceInstrumentedTest {
     fun dashboardRepositoryPersistsOnlyPartialAllowlistAndFallsBackOnTransientFailures() = runBlocking {
         val requestContext = StudentDashboardContext(context.institutionId)
         val dashboardPartition = OfflinePartition(context, OfflineModule.DASHBOARD)
-        acceptGrant(context, OfflineModule.DASHBOARD)
-        store.activateAfterVerifiedContext(dashboardPartition)
+        acceptIssuedGrant(context, setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE))
+        acceptIssuedGrant(context, setOf(OfflineModule.DASHBOARD))
         val api = AcademicApiFixture().apply { dashboardBody = dashboardDto() }
-        val repository = StudentDashboardRemoteRepository(api, store, OfflineAcademicContextResolver { context })
+        val coordinator = dashboardGrantCoordinator(dashboardPartition)
+        val repository = StudentDashboardRemoteRepository(api, store, OfflineAcademicContextResolver { context }, coordinator)
 
         val online = repository.loadSnapshot(requestContext).getOrThrow()
         assertFalse(online.status.offline)
         assertFalse(online.value.isPartialOfflineSnapshot)
+        assertEquals(OfflineModule.DASHBOARD, coordinator.lastModule)
+        assertNull(coordinator.lastAcademicPeriodId)
         assertEquals(1, database.envelopes().all().size)
         val atRest = database.envelopes().all().single().ciphertext.toString(Charsets.ISO_8859_1)
         assertFalse(atRest.contains("DASHBOARD_PRIVATE_STUDENT_CANARY"))
@@ -439,6 +444,130 @@ class OfflinePersistenceInstrumentedTest {
             (unauthorized.exceptionOrNull() as com.wokant.luminostudy.studentdashboard.data.StudentDashboardException).failure,
         )
         assertNull(store.read(dashboardPartition))
+
+        acceptIssuedGrant(context, setOf(OfflineModule.DASHBOARD))
+        assertTrue(store.activateFromStoredGrant(dashboardPartition))
+        api.dashboardCode = 403
+        val forbidden = repository.loadSnapshot(requestContext)
+        assertEquals(
+            com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.Forbidden,
+            (forbidden.exceptionOrNull() as com.wokant.luminostudy.studentdashboard.data.StudentDashboardException).failure,
+        )
+        assertNull(store.read(dashboardPartition))
+        assertNotNull(database.grants().find("lumino-offline-authorization-blocked-v1"))
+    }
+
+    @Test
+    fun dashboardYearSpecificOnlineResponseIsNotPersistedOrReadOffline() = runBlocking {
+        val yearSpecific = StudentDashboardContext(
+            context.institutionId,
+            "123e4567-e89b-42d3-a456-426614174104",
+        )
+        val globalPartition = OfflinePartition(context, OfflineModule.DASHBOARD)
+        acceptIssuedGrant(context, setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE))
+        acceptIssuedGrant(context, setOf(OfflineModule.DASHBOARD))
+        store.activateFromStoredGrant(globalPartition)
+        store.save(
+            globalPartition,
+            OfflineDashboardSnapshotCodec.encode(dashboardDto(), null),
+            time.wallClockMillis(),
+        )
+
+        val api = AcademicApiFixture().apply { dashboardBody = dashboardDto() }
+        val coordinator = dashboardGrantCoordinator(globalPartition)
+        val onlineRepository = StudentDashboardRemoteRepository(
+            api,
+            store,
+            OfflineAcademicContextResolver { context },
+            coordinator,
+        )
+
+        assertTrue(onlineRepository.loadSnapshot(yearSpecific).isSuccess)
+        assertEquals(1, api.otherRequests)
+        assertEquals(1, database.envelopes().all().size)
+        assertEquals(0, coordinator.authorizationCalls)
+
+        val offlineResolver = object : OfflineAcademicContextResolver {
+            override suspend fun currentFor(request: StudentDashboardContext) = context
+            override suspend fun isOfflineOnly(request: StudentDashboardContext) = true
+        }
+        val offlineRepository = StudentDashboardRemoteRepository(api, store, offlineResolver)
+        assertEquals(
+            com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure.NetworkUnavailable,
+            (offlineRepository.loadSnapshot(yearSpecific).exceptionOrNull() as StudentDashboardException).failure,
+        )
+        assertEquals(1, api.otherRequests)
+        assertTrue(offlineRepository.loadSnapshot(StudentDashboardContext(context.institutionId)).isSuccess)
+    }
+
+    @Test
+    fun dashboardGlobalSnapshotCanBeRestoredFromStoredExactScopeAfterStoreRecreation() = runBlocking {
+        val requestContext = StudentDashboardContext(context.institutionId)
+        val partition = OfflinePartition(context, OfflineModule.DASHBOARD)
+        val baseModules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+        acceptIssuedGrant(context, baseModules)
+        acceptIssuedGrant(context, setOf(OfflineModule.DASHBOARD))
+        assertTrue(store.activateFromStoredGrant(partition))
+        val payload = OfflineDashboardSnapshotCodec.encode(dashboardDto(), null)
+        store.save(partition, payload, time.wallClockMillis())
+
+        val reopened = OfflineSnapshotStore(
+            database,
+            provider,
+            time,
+            OfflineGrantVerifier(OfflineTrustedJwksSource {
+                TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+            }),
+        )
+        val restoredBase = reopened.restoreSingleStoredGrant()
+        assertEquals(context, restoredBase?.context)
+        assertTrue(reopened.activateFromStoredGrant(partition))
+
+        val offlineResolver = object : OfflineAcademicContextResolver {
+            override suspend fun currentFor(request: StudentDashboardContext) = context
+            override suspend fun isOfflineOnly(request: StudentDashboardContext) = true
+        }
+        val api = AcademicApiFixture().apply { dashboardBody = dashboardDto(); offline = true }
+        val repository = StudentDashboardRemoteRepository(api, reopened, offlineResolver)
+        val restored = repository.loadSnapshot(requestContext).getOrThrow()
+        assertTrue(restored.status.offline)
+        assertTrue(restored.value.isPartialOfflineSnapshot)
+        assertEquals(0, api.otherRequests)
+    }
+
+    @Test
+    fun dashboardOfflineGrantExpiryAndMultipleContextAmbiguityFailClosed() = runBlocking {
+        val partition = OfflinePartition(context, OfflineModule.DASHBOARD)
+        acceptIssuedGrant(context, setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE))
+        acceptIssuedGrant(context, setOf(OfflineModule.DASHBOARD))
+        val secondContext = context.copy(
+            userId = "123e4567-e89b-42d3-a456-426614174090",
+            sessionId = "123e4567-e89b-42d3-a456-426614174091",
+            studentId = "123e4567-e89b-42d3-a456-426614174092",
+        )
+        acceptIssuedGrant(secondContext, setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE))
+        acceptIssuedGrant(secondContext, setOf(OfflineModule.DASHBOARD))
+        assertNull(store.restoreSingleStoredGrant())
+
+        assertTrue(store.activateFromStoredGrant(partition))
+        store.save(
+            partition,
+            OfflineDashboardSnapshotCodec.encode(dashboardDto(), null),
+            time.wallClockMillis(),
+        )
+
+        time.advance(8 * 60 * 60 * 1000L)
+        val expiredStore = OfflineSnapshotStore(
+            database,
+            provider,
+            time,
+            OfflineGrantVerifier(OfflineTrustedJwksSource {
+                TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+            }),
+        )
+        assertFalse(expiredStore.activateFromStoredGrant(partition))
+        assertNull(expiredStore.read(partition))
+        assertNull(expiredStore.restoreSingleStoredGrant())
     }
 
     @Test
@@ -780,6 +909,42 @@ class OfflinePersistenceInstrumentedTest {
     private suspend fun acceptGrant(expected: OfflineContext, module: OfflineModule): AcceptedOfflineGrant {
         val compact = grantSigner.issue(expected, module, time.wallClockMillis() / 1000)
         return store.acceptAndStoreGrant(compact, expected)
+    }
+
+    private suspend fun acceptIssuedGrant(expected: OfflineContext, modules: Set<OfflineModule>) =
+        store.acceptAndStoreIssuedGrant(
+            compactJws = grantSigner.issueForModules(expected, modules, time.wallClockMillis() / 1000),
+            trustedJwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk)),
+            expectedUserId = expected.userId,
+            expectedInstitutionId = expected.institutionId,
+            expectedRole = expected.role,
+            expectedDeviceThumbprint = expected.deviceThumbprint,
+            expectedModules = modules,
+            expectedAcademicPeriodId = null,
+            expectedContext = expected,
+        )
+
+    private fun dashboardGrantCoordinator(partition: OfflinePartition) = object : OfflineGrantCoordinator {
+        var lastModule: OfflineModule? = null
+        var lastAcademicPeriodId: String? = null
+        var authorizationCalls = 0
+
+        override suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: com.wokant.luminostudy.auth.domain.model.MobileRole) = false
+
+        override suspend fun authorizeOnlineScope(
+            context: OfflineContext,
+            module: OfflineModule,
+            academicPeriodId: String?,
+        ): Boolean {
+            authorizationCalls += 1
+            lastModule = module
+            lastAcademicPeriodId = academicPeriodId
+            return context == partition.context && module == OfflineModule.DASHBOARD && academicPeriodId == null &&
+                store.activateFromStoredGrant(partition)
+        }
+
+        override suspend fun restoreOfflineSession(): OfflineContext? = null
+        override fun clearContext() = Unit
     }
 
     private fun testContext() = OfflineContext(
