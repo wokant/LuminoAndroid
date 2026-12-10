@@ -137,7 +137,7 @@ class OfflineGradesPersistentSnapshotTest {
             val api = SyntheticGradesApi(gradesFixture(context, yearId, periodId), context.institutionId)
             val coordinator = object : OfflineGrantCoordinator {
                 override suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: MobileRole) = false
-                override suspend fun authorizeOnlineScope(context: OfflineContext, module: OfflineModule, academicPeriodId: String) =
+                override suspend fun authorizeOnlineScope(context: OfflineContext, module: OfflineModule, academicPeriodId: String?) =
                     module == OfflineModule.GRADES && academicPeriodId == periodId && firstStore!!.activateFromStoredGrant(partition)
                 override fun clearContext() = Unit
             }
@@ -179,7 +179,7 @@ class OfflineGradesPersistentSnapshotTest {
             val offlineApi = SyntheticGradesApi(gradesFixture(context, yearId, periodId), context.institutionId).apply { failOnRequest = true }
             val offlineCoordinator = object : OfflineGrantCoordinator {
                 override suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: MobileRole) = false
-                override suspend fun authorizeOnlineScope(context: OfflineContext, module: OfflineModule, academicPeriodId: String) = false
+                override suspend fun authorizeOnlineScope(context: OfflineContext, module: OfflineModule, academicPeriodId: String?) = false
                 override fun clearContext() = Unit
             }
             val offlineRepository = StudentDashboardRemoteRepository(offlineApi, secondStore, offlineResolver, offlineCoordinator)
@@ -197,7 +197,7 @@ class OfflineGradesPersistentSnapshotTest {
             val connectivity = ConnectivityRestorationEvents().apply { initialize(702, true) }
             val uiCoordinator = object : OfflineGrantCoordinator {
                 override suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: MobileRole) = false
-                override suspend fun authorizeOnlineScope(scopeContext: OfflineContext, module: OfflineModule, academicPeriodId: String) =
+                override suspend fun authorizeOnlineScope(scopeContext: OfflineContext, module: OfflineModule, academicPeriodId: String?) =
                     module == OfflineModule.GRADES && academicPeriodId == periodId && secondStore!!.activateFromStoredGrant(partition)
                 override fun clearContext() = Unit
             }

@@ -147,7 +147,7 @@ class OfflineAttendancePersistentSnapshotTest {
             var scopeAuthorizationSucceeded = false
             val coordinator = object : OfflineGrantCoordinator {
                 override suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: MobileRole) = false
-                override suspend fun authorizeOnlineScope(context: OfflineContext, module: OfflineModule, academicPeriodId: String): Boolean {
+                override suspend fun authorizeOnlineScope(context: OfflineContext, module: OfflineModule, academicPeriodId: String?): Boolean {
                     scopeAuthorizationCalls++
                     scopeAuthorizationSucceeded = context == expectedOfflineContext &&
                         module == OfflineModule.ATTENDANCE && academicPeriodId == periodId && store!!.activateFromStoredGrant(partition)

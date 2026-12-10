@@ -114,6 +114,8 @@
     <string name="dashboard_no_events">No hay eventos disponibles.</string>
     <string name="dashboard_no_grades">No hay calificaciones disponibles.</string>
     <string name="dashboard_no_summary">No hay un resumen académico disponible.</string>
+    <string name="dashboard_offline_partial_unavailable">La información del resumen no está disponible sin conexión.</string>
+    <string name="dashboard_offline_partial_notice">Se muestra la información guardada disponible sin conexión.</string>
     <string name="dashboard_class_teacher">%1$s · Profesor: %2$s</string>
     <string name="dashboard_schedule_time">%1$s – %2$s</string>
     <string name="dashboard_day_unavailable">—</string>

@@ -10,7 +10,9 @@ data class StudentDashboard(
     val tasks: List<DashboardTask>,
     val events: List<DashboardEvent>,
     val gradeSummaries: List<DashboardGradeSummary>,
-    val grades: List<DashboardGrade> = emptyList()
+    val grades: List<DashboardGrade> = emptyList(),
+    val isPartialOfflineSnapshot: Boolean = false,
+    val offlineSnapshotStatus: AcademicSnapshotStatus = AcademicSnapshotStatus(),
 )
 
 data class DashboardEnrollment(val academicYear: String, val classroom: String)
@@ -124,6 +126,8 @@ data class AcademicSnapshotResult<T>(val value: T, val status: AcademicSnapshotS
 
 interface StudentDashboardRepository {
     suspend fun load(context: StudentDashboardContext): Result<StudentDashboard>
+    suspend fun loadSnapshot(context: StudentDashboardContext): Result<AcademicSnapshotResult<StudentDashboard>> =
+        load(context).map { AcademicSnapshotResult(it, AcademicSnapshotStatus()) }
     suspend fun loadSubjects(context: StudentDashboardContext): Result<List<DashboardSubject>> = load(context).map { it.subjects }
     suspend fun loadSubjectsSnapshot(context: StudentDashboardContext): Result<AcademicSnapshotResult<List<DashboardSubject>>> =
         loadSubjects(context).map { AcademicSnapshotResult(it, AcademicSnapshotStatus()) }
@@ -154,6 +158,7 @@ interface StudentDashboardRepository {
 
 class LoadStudentDashboard(private val repository: StudentDashboardRepository) {
     suspend operator fun invoke(context: StudentDashboardContext) = repository.load(context)
+    suspend fun loadSnapshot(context: StudentDashboardContext) = repository.loadSnapshot(context)
     suspend fun loadSubjects(context: StudentDashboardContext) = repository.loadSubjects(context)
     suspend fun loadSubjectsSnapshot(context: StudentDashboardContext) = repository.loadSubjectsSnapshot(context)
     suspend fun readStoredSubjects(context: StudentDashboardContext) = repository.readStoredSubjects(context)

@@ -15,13 +15,13 @@ import retrofit2.HttpException
 interface OfflineGrantCoordinator {
     /** Obtains and verifies a fresh, server-issued grant for the already authenticated student context. */
     suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: MobileRole): Boolean
-    suspend fun authorizeOnlineScope(context: OfflineContext, module: OfflineModule, academicPeriodId: String): Boolean = false
+    suspend fun authorizeOnlineScope(context: OfflineContext, module: OfflineModule, academicPeriodId: String?): Boolean = false
     fun clearContext()
 }
 
 class DisabledOfflineGrantCoordinator : OfflineGrantCoordinator {
     override suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: MobileRole): Boolean = false
-    override suspend fun authorizeOnlineScope(context: OfflineContext, module: OfflineModule, academicPeriodId: String) = false
+    override suspend fun authorizeOnlineScope(context: OfflineContext, module: OfflineModule, academicPeriodId: String?) = false
     override fun clearContext() = Unit
 }
 
@@ -106,9 +106,14 @@ class BackendOfflineGrantCoordinator @Inject constructor(
     override suspend fun authorizeOnlineScope(
         context: OfflineContext,
         module: OfflineModule,
-        academicPeriodId: String,
+        academicPeriodId: String?,
     ): Boolean {
-        if (module !in setOf(OfflineModule.GRADES, OfflineModule.ATTENDANCE) || context.role != MobileRole.STUDENT.name ||
+        val supportedScope = when (module) {
+            OfflineModule.GRADES, OfflineModule.ATTENDANCE -> academicPeriodId != null
+            OfflineModule.DASHBOARD -> academicPeriodId == null
+            else -> false
+        }
+        if (!supportedScope || context.role != MobileRole.STUDENT.name ||
             contextStore.read(context.userId) != MobileContext(context.institutionId, MobileRole.STUDENT) ||
             deviceKeys.devicePublicJwk().thumbprint != context.deviceThumbprint
         ) return false
@@ -139,7 +144,7 @@ class BackendOfflineGrantCoordinator @Inject constructor(
                 OfflineGrantChallengeRequestDto(
                     devicePublicKey = OfflineGrantDevicePublicJwkDto(deviceKey.kty, deviceKey.crv, deviceKey.x, deviceKey.y),
                     modules = listOf(module.wireValue),
-                    filters = OfflineGrantChallengeFiltersDto(academicPeriodId),
+                    filters = academicPeriodId?.let(::OfflineGrantChallengeFiltersDto),
                 ),
             )
             if (!challengeResponse.isSuccessful) {
