@@ -36,6 +36,7 @@ import com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem
 import com.wokant.luminostudy.studentdashboard.domain.DashboardSubject
 import com.wokant.luminostudy.studentdashboard.domain.DashboardTask
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboard
+import com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardRepository
 import com.wokant.luminostudy.studentdashboard.domain.LoadStudentDashboard
@@ -65,6 +66,37 @@ import kotlinx.coroutines.flow.StateFlow
 @RunWith(AndroidJUnit4::class)
 class StudentDashboardScreenTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun partialOfflineDashboardShowsAvailabilityAndOnlyAllowlistedSections() {
+        val dashboard = syntheticDashboard().copy(
+            isPartialOfflineSnapshot = true,
+            offlineSnapshotStatus = AcademicSnapshotStatus(offline = true, lastUpdatedEpochMillis = 1_800_000_000_000L),
+        )
+        compose.setContent {
+            LuminoStudyTheme {
+                StudentDashboardScreen(
+                    state = StudentDashboardUiState.Success(dashboard),
+                    institutionName = "PRIVATE_INSTITUTION_CANARY",
+                    onRetry = {},
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        compose.onNodeWithTag("offline-snapshot-status").assertExists()
+        compose.onNodeWithTag("student-dashboard-partial-offline-notice").assertExists()
+        compose.onNodeWithTag("student-dashboard-section-enrollment").assertExists()
+        compose.onNodeWithTag("student-dashboard-section-summary").assertExists()
+        compose.onNodeWithTag("student-dashboard-section-student").assertDoesNotExist()
+        compose.onNodeWithTag("student-dashboard-section-subjects").assertDoesNotExist()
+        compose.onNodeWithTag("student-dashboard-section-schedule").assertDoesNotExist()
+        compose.onNodeWithTag("student-dashboard-section-grades").assertDoesNotExist()
+        compose.onNodeWithText("Synthetic Student").assertDoesNotExist()
+        compose.onNodeWithText("PRIVATE_INSTITUTION_CANARY").assertDoesNotExist()
+        compose.onNodeWithText("Synthetic assignment").assertDoesNotExist()
+        compose.onNodeWithText("Synthetic event").assertDoesNotExist()
+    }
 
     @Test
     fun rendersAllEightContractSectionsWithSyntheticDashboardContent() {

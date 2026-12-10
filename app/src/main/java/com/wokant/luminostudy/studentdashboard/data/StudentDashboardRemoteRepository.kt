@@ -5,6 +5,7 @@ import com.wokant.luminostudy.studentdashboard.data.remote.StudentDashboardApi
 import com.wokant.luminostudy.studentdashboard.data.remote.toScheduleDomain
 import com.wokant.luminostudy.studentdashboard.data.remote.toDomain
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
+import com.wokant.luminostudy.studentdashboard.domain.StudentDashboard
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardRepository
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters
@@ -262,26 +263,55 @@ class StudentDashboardRemoteRepository @Inject constructor(
         Result.failure(StudentDashboardFailure.RequestFailed.asException())
     }
 
-    override suspend fun load(context: StudentDashboardContext) = if (
-        offlineContextResolver.isOfflineOnly(context)
-    ) Result.failure(StudentDashboardFailure.NetworkUnavailable.asException()) else try {
-        val response = api.dashboard(context.schoolId, context.academicYearId)
-        when {
-            response.isSuccessful -> response.body()?.let { Result.success(it.toDomain()) }
-                ?: Result.failure(StudentDashboardFailure.InvalidResponse.asException())
-            response.code() == 401 -> Result.failure(StudentDashboardFailure.Unauthorized.asException())
-            response.code() == 403 -> Result.failure(StudentDashboardFailure.Forbidden.asException())
-            response.code() == 400 -> Result.failure(StudentDashboardFailure.InvalidResponse.asException())
-            else -> Result.failure(StudentDashboardFailure.RequestFailed.asException())
+    override suspend fun load(context: StudentDashboardContext): Result<StudentDashboard> =
+        loadSnapshot(context).map { it.value }
+
+    override suspend fun loadSnapshot(
+        context: StudentDashboardContext,
+    ): Result<AcademicSnapshotResult<StudentDashboard>> {
+        val scope = cacheScope(context, OfflineModule.DASHBOARD)
+        if (offlineContextResolver.isOfflineOnly(context)) {
+            return readOfflineDashboard(context, scope)
+                ?: Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
         }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: ApiFailure.NotConfigured) {
-        Result.failure(StudentDashboardFailure.RequestFailed.asException())
-    } catch (_: IOException) {
-        Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
-    } catch (_: Exception) {
-        Result.failure(StudentDashboardFailure.RequestFailed.asException())
+        return try {
+            val response = api.dashboard(context.schoolId, context.academicYearId)
+            when {
+                response.isSuccessful -> response.body()?.let { body ->
+                    val value = body.toDomain()
+                    scope?.let { saveDashboard(it, body, context.academicYearId) }
+                    Result.success(AcademicSnapshotResult(value, AcademicSnapshotStatus()))
+                } ?: Result.failure(StudentDashboardFailure.InvalidResponse.asException())
+                response.code() == 401 -> {
+                    offlineSnapshotStore?.blockAfterUnauthorizedDurably()
+                    Result.failure(StudentDashboardFailure.Unauthorized.asException())
+                }
+                response.code() == 403 -> {
+                    try {
+                        scope?.let { offlineSnapshotStore?.invalidateForbidden(it.partition) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        return Result.failure(failure)
+                    }
+                    Result.failure(StudentDashboardFailure.Forbidden.asException())
+                }
+                response.code() == 400 -> Result.failure(StudentDashboardFailure.InvalidResponse.asException())
+                response.code() == 429 || response.code() in 500..599 ->
+                    readOfflineDashboard(context, scope)
+                        ?: Result.failure(StudentDashboardFailure.RequestFailed.asException())
+                else -> Result.failure(StudentDashboardFailure.RequestFailed.asException())
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: ApiFailure.NotConfigured) {
+            Result.failure(StudentDashboardFailure.RequestFailed.asException())
+        } catch (_: IOException) {
+            readOfflineDashboard(context, scope)
+                ?: Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
+        } catch (_: Exception) {
+            Result.failure(StudentDashboardFailure.RequestFailed.asException())
+        }
     }
 
     private fun StudentDashboardFailure.asException() = StudentDashboardException(this)
@@ -346,6 +376,17 @@ class StudentDashboardRemoteRepository @Inject constructor(
         }
     }
 
+    private suspend fun saveDashboard(
+        scope: CacheScope,
+        body: com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentDashboardResponseDto,
+        academicYearId: String?,
+    ) {
+        runCatching {
+            val payload = OfflineDashboardSnapshotCodec.encode(body, academicYearId)
+            offlineSnapshotStore?.save(scope.partition, payload, System.currentTimeMillis(), scope.writeGeneration)
+        }
+    }
+
     private suspend fun readOfflineSubjects(
         context: StudentDashboardContext,
         initialScope: CacheScope?,
@@ -399,6 +440,17 @@ class StudentDashboardRemoteRepository @Inject constructor(
             value,
             AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis),
         ))
+    }
+
+    private suspend fun readOfflineDashboard(
+        context: StudentDashboardContext,
+        initialScope: CacheScope?,
+    ): Result<AcademicSnapshotResult<StudentDashboard>>? {
+        val scope = initialScope ?: cacheScope(context, OfflineModule.DASHBOARD) ?: return null
+        val snapshot = runCatching { offlineSnapshotStore?.read(scope.partition) }.getOrNull() ?: return null
+        val value = runCatching { OfflineDashboardSnapshotCodec.decode(snapshot.allowlistedPayload) }.getOrNull() ?: return null
+        val status = AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis)
+        return Result.success(AcademicSnapshotResult(value.copy(offlineSnapshotStatus = status), status))
     }
 }
 

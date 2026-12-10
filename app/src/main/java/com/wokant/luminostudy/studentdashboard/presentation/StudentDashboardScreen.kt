@@ -136,50 +136,99 @@ private fun DashboardContent(
             contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-        item(key = "student") {
-            DashboardSection(stringResource(R.string.dashboard_section_student), "student-dashboard-section-student") {
-                Text(dashboard.studentName, style = MaterialTheme.typography.titleMedium)
-                Text(institutionName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        item(key = "enrollments") {
-            DashboardSection(stringResource(R.string.dashboard_section_enrollment), "student-dashboard-section-enrollment") {
-                DashboardList(dashboard.enrollments.map { "${it.classroom} · ${it.academicYear}" }, R.string.dashboard_no_enrollments)
-            }
-        }
-        item(key = "subjects") {
-            DashboardSection(stringResource(R.string.dashboard_section_subjects), "student-dashboard-section-subjects") {
-                DashboardItems(dashboard.subjects, R.string.dashboard_no_subjects) { subject ->
-                    Text(subject.name, style = MaterialTheme.typography.bodyLarge)
-                    Text(stringResource(R.string.dashboard_class_teacher, subject.classroom, subject.teacherName), style = MaterialTheme.typography.bodySmall)
+            if (dashboard.offlineSnapshotStatus.offline || dashboard.offlineSnapshotStatus.stale) {
+                item(key = "offline-snapshot-status") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OfflineSnapshotStatusLabel(dashboard.offlineSnapshotStatus)
+                        if (dashboard.isPartialOfflineSnapshot) {
+                            Text(
+                                stringResource(R.string.dashboard_offline_partial_notice),
+                                modifier = Modifier.testTag("student-dashboard-partial-offline-notice"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
-        }
-        item(key = "schedule") {
-            DashboardSection(stringResource(R.string.dashboard_section_schedule), "student-dashboard-section-schedule") {
-                DashboardItems(dashboard.schedule, R.string.dashboard_no_schedule) { item -> ScheduleRow(item, formattingLocale) }
+
+            if (dashboard.isPartialOfflineSnapshot) {
+                if (dashboard.enrollments.isNotEmpty()) item(key = "enrollments") {
+                    DashboardSection(stringResource(R.string.dashboard_section_enrollment), "student-dashboard-section-enrollment") {
+                        DashboardList(dashboard.enrollments.map { "${it.classroom} · ${it.academicYear}" }, R.string.dashboard_no_enrollments)
+                    }
+                }
+                if (dashboard.tasks.isNotEmpty()) item(key = "tasks") {
+                    DashboardSection(stringResource(R.string.dashboard_section_tasks), "student-dashboard-section-tasks") {
+                        DashboardItems(dashboard.tasks, R.string.dashboard_no_tasks) { task -> TaskRow(task, formattingLocale) }
+                    }
+                }
+                if (dashboard.events.isNotEmpty()) item(key = "events") {
+                    DashboardSection(stringResource(R.string.dashboard_section_events), "student-dashboard-section-events") {
+                        DashboardItems(dashboard.events, R.string.dashboard_no_events) { event -> EventRow(event, formattingLocale) }
+                    }
+                }
+                if (dashboard.gradeSummaries.isNotEmpty()) item(key = "summary") {
+                    DashboardSection(stringResource(R.string.dashboard_section_summary), "student-dashboard-section-summary") {
+                        DashboardItems(dashboard.gradeSummaries, R.string.dashboard_no_summary) { summary -> SummaryRow(summary) }
+                    }
+                }
+                if (dashboard.enrollments.isEmpty() && dashboard.tasks.isEmpty() && dashboard.events.isEmpty() && dashboard.gradeSummaries.isEmpty()) {
+                    item(key = "offline-dashboard-empty") {
+                        Text(
+                            stringResource(R.string.dashboard_offline_partial_unavailable),
+                            modifier = Modifier.fillMaxWidth().padding(24.dp).testTag("student-dashboard-offline-unavailable"),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                item(key = "student") {
+                    DashboardSection(stringResource(R.string.dashboard_section_student), "student-dashboard-section-student") {
+                        Text(dashboard.studentName, style = MaterialTheme.typography.titleMedium)
+                        Text(institutionName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                item(key = "enrollments") {
+                    DashboardSection(stringResource(R.string.dashboard_section_enrollment), "student-dashboard-section-enrollment") {
+                        DashboardList(dashboard.enrollments.map { "${it.classroom} · ${it.academicYear}" }, R.string.dashboard_no_enrollments)
+                    }
+                }
+                item(key = "subjects") {
+                    DashboardSection(stringResource(R.string.dashboard_section_subjects), "student-dashboard-section-subjects") {
+                        DashboardItems(dashboard.subjects, R.string.dashboard_no_subjects) { subject ->
+                            Text(subject.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(stringResource(R.string.dashboard_class_teacher, subject.classroom, subject.teacherName), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                item(key = "schedule") {
+                    DashboardSection(stringResource(R.string.dashboard_section_schedule), "student-dashboard-section-schedule") {
+                        DashboardItems(dashboard.schedule, R.string.dashboard_no_schedule) { item -> ScheduleRow(item, formattingLocale) }
+                    }
+                }
+                item(key = "tasks") {
+                    DashboardSection(stringResource(R.string.dashboard_section_tasks), "student-dashboard-section-tasks") {
+                        DashboardItems(dashboard.tasks, R.string.dashboard_no_tasks) { task -> TaskRow(task, formattingLocale) }
+                    }
+                }
+                item(key = "events") {
+                    DashboardSection(stringResource(R.string.dashboard_section_events), "student-dashboard-section-events") {
+                        DashboardItems(dashboard.events, R.string.dashboard_no_events) { event -> EventRow(event, formattingLocale) }
+                    }
+                }
+                item(key = "grades") {
+                    DashboardSection(stringResource(R.string.dashboard_section_grades), "student-dashboard-section-grades") {
+                        DashboardItems(dashboard.grades, R.string.dashboard_no_grades) { grade -> GradeRow(grade) }
+                    }
+                }
+                item(key = "summary") {
+                    DashboardSection(stringResource(R.string.dashboard_section_summary), "student-dashboard-section-summary") {
+                        DashboardItems(dashboard.gradeSummaries, R.string.dashboard_no_summary) { summary -> SummaryRow(summary) }
+                    }
+                }
             }
-        }
-        item(key = "tasks") {
-            DashboardSection(stringResource(R.string.dashboard_section_tasks), "student-dashboard-section-tasks") {
-                DashboardItems(dashboard.tasks, R.string.dashboard_no_tasks) { task -> TaskRow(task, formattingLocale) }
-            }
-        }
-        item(key = "events") {
-            DashboardSection(stringResource(R.string.dashboard_section_events), "student-dashboard-section-events") {
-                DashboardItems(dashboard.events, R.string.dashboard_no_events) { event -> EventRow(event, formattingLocale) }
-            }
-        }
-        item(key = "grades") {
-            DashboardSection(stringResource(R.string.dashboard_section_grades), "student-dashboard-section-grades") {
-                DashboardItems(dashboard.grades, R.string.dashboard_no_grades) { grade -> GradeRow(grade) }
-            }
-        }
-        item(key = "summary") {
-            DashboardSection(stringResource(R.string.dashboard_section_summary), "student-dashboard-section-summary") {
-                DashboardItems(dashboard.gradeSummaries, R.string.dashboard_no_summary) { summary -> SummaryRow(summary) }
-            }
-        }
         }
     }
 }
@@ -236,8 +285,8 @@ private fun ScheduleRow(item: DashboardScheduleItem, locale: Locale) {
 
 @Composable
 private fun TaskRow(task: DashboardTask, locale: Locale) {
-    Text(task.title, style = MaterialTheme.typography.bodyLarge)
-    Text(stringResource(R.string.dashboard_subject_label, task.subject), style = MaterialTheme.typography.bodySmall)
+    task.title.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+    task.subject.takeIf(String::isNotBlank)?.let { Text(stringResource(R.string.dashboard_subject_label, it), style = MaterialTheme.typography.bodySmall) }
     task.dueAt?.takeIf(String::isNotBlank)?.let {
         Text(stringResource(R.string.dashboard_due_date, StudentDashboardFormatting.dateOrDateTime(it, locale)), style = MaterialTheme.typography.bodySmall)
     }
@@ -246,7 +295,7 @@ private fun TaskRow(task: DashboardTask, locale: Locale) {
 
 @Composable
 private fun EventRow(event: DashboardEvent, locale: Locale) {
-    Text(event.title, style = MaterialTheme.typography.bodyLarge)
+    event.title.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
     Text(
         stringResource(
             R.string.dashboard_event_time,

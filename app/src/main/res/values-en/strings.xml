@@ -111,6 +111,8 @@
     <string name="dashboard_no_events">No events are available.</string>
     <string name="dashboard_no_grades">No grades are available.</string>
     <string name="dashboard_no_summary">No academic summary is available.</string>
+    <string name="dashboard_offline_partial_unavailable">Dashboard information is not available offline.</string>
+    <string name="dashboard_offline_partial_notice">Showing the saved Dashboard information available offline.</string>
     <string name="dashboard_class_teacher">%1$s · Teacher: %2$s</string>
     <string name="dashboard_schedule_time">%1$s – %2$s</string>
     <string name="dashboard_day_unavailable">—</string>

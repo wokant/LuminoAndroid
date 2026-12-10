@@ -386,11 +386,13 @@ class StudentDashboardViewModel @Inject constructor(
             mutableState.value = StudentDashboardUiState.Loading
             try {
                 val coroutineContext = currentCoroutineContext()
-                loadStudentDashboard(StudentDashboardContext(context.schoolId)).fold(
-                    onSuccess = { dashboard ->
+                loadStudentDashboard.loadSnapshot(StudentDashboardContext(context.schoolId)).fold(
+                    onSuccess = { snapshot ->
                         coroutineContext.ensureActive()
-                        mutableState.value = if (dashboard.enrollments.isEmpty()) StudentDashboardUiState.Empty
-                        else StudentDashboardUiState.Success(dashboard)
+                        val dashboard = snapshot.value.copy(offlineSnapshotStatus = snapshot.status)
+                        mutableState.value = if (dashboard.enrollments.isEmpty() && !dashboard.isPartialOfflineSnapshot) {
+                            StudentDashboardUiState.Empty
+                        } else StudentDashboardUiState.Success(dashboard)
                     },
                     onFailure = { failure ->
                         coroutineContext.ensureActive()
@@ -429,11 +431,13 @@ class StudentDashboardViewModel @Inject constructor(
             mutableState.value = StudentDashboardUiState.Refreshing(currentDashboard)
             try {
                 val coroutineContext = currentCoroutineContext()
-                loadStudentDashboard(StudentDashboardContext(context.schoolId)).fold(
-                    onSuccess = { dashboard ->
+                loadStudentDashboard.loadSnapshot(StudentDashboardContext(context.schoolId)).fold(
+                    onSuccess = { snapshot ->
                         coroutineContext.ensureActive()
-                        mutableState.value = if (dashboard.enrollments.isEmpty()) StudentDashboardUiState.Empty
-                        else StudentDashboardUiState.Success(dashboard)
+                        val dashboard = snapshot.value.copy(offlineSnapshotStatus = snapshot.status)
+                        mutableState.value = if (dashboard.enrollments.isEmpty() && !dashboard.isPartialOfflineSnapshot) {
+                            StudentDashboardUiState.Empty
+                        } else StudentDashboardUiState.Success(dashboard)
                     },
                     onFailure = { failure ->
                         coroutineContext.ensureActive()
