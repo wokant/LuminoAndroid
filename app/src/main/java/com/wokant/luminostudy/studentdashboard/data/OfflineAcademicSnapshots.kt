@@ -3,6 +3,8 @@ package com.wokant.luminostudy.studentdashboard.data
 import com.wokant.luminostudy.offline.OfflineContext
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
 import java.text.Normalizer
+import java.math.BigDecimal
+import java.time.LocalDate
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -56,6 +58,39 @@ internal data class CachedTeachingAssignment(val id: String, val subject: Cached
 
 @Serializable
 internal data class CachedScheduleSubject(val id: String, val name: String)
+
+@Serializable
+internal data class CachedGrades(
+    val version: Int,
+    val periods: List<CachedGradePeriod>,
+    val items: List<CachedGradeItem>,
+    val summaries: List<CachedGradeSummary>,
+)
+
+@Serializable
+internal data class CachedGradePeriod(
+    val id: String,
+    val name: String,
+    val startsOn: String,
+    val endsOn: String,
+    val isClosed: Boolean,
+)
+
+@Serializable
+internal data class CachedGradeItem(
+    val id: String,
+    val score: String?,
+    val assessmentId: String,
+    val maxScore: String?,
+    val periodId: String,
+    val periodName: String,
+    val subjectId: String,
+    val subjectName: String,
+    val subjectCode: String?,
+)
+
+@Serializable
+internal data class CachedGradeSummary(val periodId: String, val period: String, val weightedAverage: String)
 
 internal object OfflineAcademicSnapshotCodec {
     private val json = Json { ignoreUnknownKeys = false; isLenient = false }
@@ -119,6 +154,92 @@ internal object OfflineAcademicSnapshotCodec {
             )
         }
 
+    fun encodeGrades(
+        response: com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentGradesResponseDto,
+        selectedPeriodId: String,
+        selectedYearId: String?,
+    ): ByteArray {
+        val periodId = uuid(selectedPeriodId).lowercase()
+        val yearId = selectedYearId?.let { uuid(it).lowercase() }
+        val responseYear = response.academicYear?.id ?: response.enrollment?.academicYear?.id
+        if (yearId != null && responseYear != null && uuid(responseYear).lowercase() != yearId) {
+            throw IllegalArgumentException("Grades snapshot context mismatch")
+        }
+        val selectedPeriods = response.periods.filter { uuid(it.id).lowercase() == periodId }
+        require(selectedPeriods.size == 1) { "Grades period scope is ambiguous" }
+        val period = selectedPeriods.single()
+        val rawItems = response.items.filter { uuid(it.assessment.academicPeriod.id).lowercase() == periodId }
+        val rawSummaries = response.summary.filter { uuid(it.periodId).lowercase() == periodId }
+        val periods = listOf(CachedGradePeriod(
+            id = periodId,
+            name = bounded(period.name, 50),
+            startsOn = civilDate(period.startsOn),
+            endsOn = civilDate(period.endsOn),
+            isClosed = period.isClosed,
+        ))
+        val items = rawItems.map { item ->
+            val subject = item.assessment.teachingAssignment.subject
+            CachedGradeItem(
+                id = uuid(item.id).lowercase(),
+                score = item.score?.let { decimal(it, 8, 2) },
+                assessmentId = uuid(item.assessment.id).lowercase(),
+                maxScore = item.assessment.maxScore?.let { decimal(it, 8, 2) },
+                periodId = periodId,
+                periodName = bounded(period.name, 50),
+                subjectId = uuid(subject.id).lowercase(),
+                subjectName = bounded(subject.name, 120),
+                subjectCode = item.assessment.teachingAssignment.subject.code?.let { bounded(it, 30) },
+            )
+        }
+        val summaries = rawSummaries.map { item ->
+            CachedGradeSummary(
+                periodId = uuid(item.periodId).lowercase(),
+                period = bounded(item.period, 50),
+                weightedAverage = decimal(item.weightedAverage, 8, 2),
+            )
+        }
+        require(items.all { it.periodId == periodId } && summaries.all { it.periodId == periodId })
+        return json.encodeToString(CachedGrades(1, periods, items, summaries)).toByteArray(Charsets.UTF_8)
+    }
+
+    fun decodeGrades(bytes: ByteArray, expectedPeriodId: String): com.wokant.luminostudy.studentdashboard.domain.StudentGrades {
+        val cached = json.decodeFromString<CachedGrades>(bytes.decodeToString())
+        val periodId = uuid(expectedPeriodId).lowercase()
+        require(cached.version == 1 && cached.periods.size == 1 && cached.periods.single().id == periodId)
+        val period = cached.periods.single()
+        val items = cached.items.map { item ->
+            require(uuid(item.id).lowercase() == item.id && uuid(item.assessmentId).lowercase() == item.assessmentId)
+            require(uuid(item.periodId).lowercase() == periodId && uuid(item.subjectId).lowercase() == item.subjectId)
+            com.wokant.luminostudy.studentdashboard.domain.StudentGradeItem(
+                id = item.id,
+                score = item.score?.let { decimal(it, 8, 2) },
+                maxScore = item.maxScore?.let { decimal(it, 8, 2) },
+                assessmentName = "",
+                periodName = bounded(item.periodName, 50),
+                subjectName = bounded(item.subjectName, 120),
+                classroomName = "",
+                teacherName = "",
+                createdAt = "",
+                comment = null,
+            )
+        }
+        val summaries = cached.summaries.map { item ->
+            require(uuid(item.periodId).lowercase() == periodId)
+            com.wokant.luminostudy.studentdashboard.domain.StudentGradeSummary(
+                item.periodId, bounded(item.period, 50), decimal(item.weightedAverage, 8, 2),
+            )
+        }
+        return com.wokant.luminostudy.studentdashboard.domain.StudentGrades(
+            hasActiveEnrollment = true,
+            academicYearName = null,
+            periods = listOf(com.wokant.luminostudy.studentdashboard.domain.StudentAcademicPeriod(
+                period.id, bounded(period.name, 50), period.isClosed,
+            )),
+            items = items,
+            summaries = summaries,
+        )
+    }
+
     private fun civilTime(value: String): String {
         val match = backendCivilTime.matchEntire(value) ?: throw IllegalArgumentException("Schedule wire time is not canonical")
         return "${match.groupValues[1]}:${match.groupValues[2]}:${match.groupValues[3]}"
@@ -138,6 +259,16 @@ internal object OfflineAcademicSnapshotCodec {
             Character.isISOControl(char) || point == 0 || point in forbiddenCodePoints
         })
         return value
+    }
+
+    private fun civilDate(value: String): String = value.also {
+        require(Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").matches(it))
+        LocalDate.parse(it)
+    }
+
+    private fun decimal(value: String, precision: Int, scale: Int): String = value.also {
+        val parsed = BigDecimal(it)
+        require(parsed.signum() >= 0 && parsed.precision() <= precision && parsed.scale().coerceAtLeast(0) <= scale)
     }
 }
 

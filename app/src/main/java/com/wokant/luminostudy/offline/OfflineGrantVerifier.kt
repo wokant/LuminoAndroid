@@ -92,16 +92,27 @@ class OfflineGrantVerifier(
         expectedRole: String,
         expectedDeviceThumbprint: String,
         expectedModules: Set<OfflineModule>,
+        expectedAcademicPeriodId: String? = null,
+        expectedContext: OfflineContext? = null,
         wallClockMillis: Long,
         elapsedRealtimeMillis: Long,
         bootCount: Long,
         mayWaitForStart: Boolean = false,
     ): Pair<OfflineContext, AcceptedOfflineGrant> {
         if (trustedJwks.keys.isEmpty() || trustedJwks.keys.size > MAX_TRUSTED_KEYS) reject()
+        val periodScopedModules = setOf(OfflineModule.GRADES, OfflineModule.ATTENDANCE)
+        if ((expectedModules.any { it in periodScopedModules } && expectedAcademicPeriodId == null) ||
+            (expectedAcademicPeriodId != null &&
+                (expectedModules.size != 1 || expectedModules.single() !in periodScopedModules))
+        ) reject()
         val claims = verifySignatureAndClaims(compactJws, trustedJwks.keys)
         if (claims.userId != expectedUserId || claims.institutionId != expectedInstitutionId ||
             claims.role != expectedRole || claims.deviceThumbprint != expectedDeviceThumbprint ||
-            claims.modules.keys != expectedModules
+            claims.modules.keys != expectedModules || claims.modules.values.any { it != expectedAcademicPeriodId } ||
+            (expectedContext != null && (
+                claims.sessionId != expectedContext.sessionId || claims.studentId != expectedContext.studentId ||
+                    claims.authVersion != expectedContext.authVersion || claims.contextRevision != expectedContext.contextRevision
+                ))
         ) reject()
         if (mayWaitForStart) {
             val waitMillis = issuedGrantStartWaitMillis(

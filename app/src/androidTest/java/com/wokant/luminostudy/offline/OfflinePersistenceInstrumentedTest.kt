@@ -15,6 +15,7 @@ import com.wokant.luminostudy.auth.data.security.RefreshTokenStore
 import com.wokant.luminostudy.auth.data.security.SessionTokenManager
 import com.wokant.luminostudy.auth.domain.model.MobileContext
 import com.wokant.luminostudy.auth.domain.model.MobileRole
+import com.wokant.luminostudy.auth.domain.MobileContextStore
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.network.SessionAuthenticator
@@ -226,7 +227,12 @@ class OfflinePersistenceInstrumentedTest {
                 error("Unexpected grant request after failed validation")
             }
         }
-        val coordinator = BackendOfflineGrantCoordinator(api, BackendOfflineGrantTrust(api), AndroidOfflineKeyStore(), store, resolver)
+        val contextStore = object : MobileContextStore {
+            override fun read(userId: String) = selected.takeIf { userId == user.id }
+            override fun write(userId: String, context: MobileContext) = Unit
+            override fun clear() = Unit
+        }
+        val coordinator = BackendOfflineGrantCoordinator(api, BackendOfflineGrantTrust(api), AndroidOfflineKeyStore(), store, resolver, contextStore)
         // Install the matching in-memory receipt after real signature acceptance by the store.
         // This setup isolates the status branch from the hardware PoP required to issue on-device.
         val receipt = BackendOfflineGrantCoordinator::class.java.getDeclaredField("currentGrant").apply { isAccessible = true }
@@ -772,6 +778,191 @@ class OfflinePersistenceInstrumentedTest {
     }
 
     @Test
+    fun exactGradePeriodScopesRemainStoredButColdStartNeedsOnlineRevalidation() = runBlocking {
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val baseModules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+        store.acceptAndStoreIssuedGrant(
+            compactJws = grantSigner.issueForModules(context, baseModules, time.wallClockMillis() / 1000),
+            trustedJwks = jwks,
+            expectedUserId = context.userId,
+            expectedInstitutionId = context.institutionId,
+            expectedRole = context.role,
+            expectedDeviceThumbprint = context.deviceThumbprint,
+            expectedModules = baseModules,
+            expectedContext = context,
+        )
+        val firstPeriod = "123e4567-e89b-42d3-a456-426614174101"
+        val secondPeriod = "123e4567-e89b-42d3-a456-426614174102"
+        listOf(firstPeriod, secondPeriod).forEach { period ->
+            store.acceptAndStoreIssuedGrant(
+                compactJws = grantSigner.issueForModules(
+                    context, setOf(OfflineModule.GRADES), time.wallClockMillis() / 1000,
+                    academicPeriodId = period,
+                ),
+                trustedJwks = jwks,
+                expectedUserId = context.userId,
+                expectedInstitutionId = context.institutionId,
+                expectedRole = context.role,
+                expectedDeviceThumbprint = context.deviceThumbprint,
+                expectedModules = setOf(OfflineModule.GRADES),
+                expectedAcademicPeriodId = period,
+                expectedContext = context,
+                replacePriorIssuedContexts = false,
+            )
+        }
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(OfflineTrustedJwksSource {
+            TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        }), marker)
+        val first = OfflinePartition(context, OfflineModule.GRADES, firstPeriod)
+        assertFalse("Persisted grants do not authorize a new process", reopened.activateFromStoredGrant(first))
+        assertNull(reopened.read(first))
+
+        val refreshedBase = reopened.acceptAndStoreIssuedGrant(
+            compactJws = grantSigner.issueForModules(context, baseModules, time.wallClockMillis() / 1000),
+            trustedJwks = jwks,
+            expectedUserId = context.userId,
+            expectedInstitutionId = context.institutionId,
+            expectedRole = context.role,
+            expectedDeviceThumbprint = context.deviceThumbprint,
+            expectedModules = baseModules,
+            expectedGeneration = reopened.captureWriteGeneration(),
+            expectedContext = context,
+            replacePriorIssuedContexts = true,
+        )
+        assertEquals(context, refreshedBase.context)
+        assertNull("Multiple signed period scopes must not choose a default", reopened.uniqueAuthorizedPeriod(context, OfflineModule.GRADES))
+
+        assertTrue(reopened.activateFromStoredGrant(first))
+        reopened.save(first, "SYNTHETIC_GRADE_PERIOD_1".toByteArray(), time.wallClockMillis())
+        assertArrayEquals("SYNTHETIC_GRADE_PERIOD_1".toByteArray(), reopened.read(first)?.allowlistedPayload)
+        val unauthorizedPeriod = OfflinePartition(context, OfflineModule.GRADES, "123e4567-e89b-42d3-a456-426614174103")
+        assertFalse(reopened.activateFromStoredGrant(unauthorizedPeriod))
+        assertNull(reopened.read(unauthorizedPeriod))
+    }
+
+    @Test
+    fun periodScopeRejectsMismatchedContextAndPeriodAndExpiresIndependently() = runBlocking {
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val period = "123e4567-e89b-42d3-a456-426614174101"
+        val signed = grantSigner.issueForModules(
+            context, setOf(OfflineModule.GRADES), time.wallClockMillis() / 1000, academicPeriodId = period,
+        )
+        assertThrows(OfflineGrantRejectedException::class.java) {
+            runBlocking {
+                store.acceptAndStoreIssuedGrant(
+                    signed, jwks, context.userId, context.institutionId, context.role, context.deviceThumbprint,
+                    setOf(OfflineModule.GRADES), expectedAcademicPeriodId = "123e4567-e89b-42d3-a456-426614174102",
+                    expectedContext = context,
+                )
+            }
+        }
+        val differentSession = context.copy(sessionId = "123e4567-e89b-42d3-a456-426614174099")
+        assertThrows(OfflineGrantRejectedException::class.java) {
+            runBlocking {
+                store.acceptAndStoreIssuedGrant(
+                    signed, jwks, context.userId, context.institutionId, context.role, context.deviceThumbprint,
+                    setOf(OfflineModule.GRADES), expectedAcademicPeriodId = period, expectedContext = differentSession,
+                )
+            }
+        }
+        store.acceptAndStoreIssuedGrant(
+            signed, jwks, context.userId, context.institutionId, context.role, context.deviceThumbprint,
+            setOf(OfflineModule.GRADES), expectedAcademicPeriodId = period, expectedContext = context,
+        )
+        assertEquals(period, store.uniqueAuthorizedPeriod(context, OfflineModule.GRADES))
+        time.advance(8 * 60 * 60 * 1000L)
+        assertNull(store.uniqueAuthorizedPeriod(context, OfflineModule.GRADES))
+        assertTrue(database.grants().all().isEmpty())
+    }
+
+    @Test
+    fun coldStartRejectsMultipleSignedContexts() = runBlocking {
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val modules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+        listOf(context, context.copy(
+            userId = "123e4567-e89b-42d3-a456-426614174099",
+            sessionId = "123e4567-e89b-42d3-a456-426614174098",
+            studentId = "123e4567-e89b-42d3-a456-426614174097",
+        )).forEach { candidate ->
+            store.acceptAndStoreIssuedGrant(
+                grantSigner.issueForModules(candidate, modules, time.wallClockMillis() / 1000),
+                jwks, candidate.userId, candidate.institutionId, candidate.role, candidate.deviceThumbprint,
+                modules, expectedContext = candidate,
+            )
+        }
+        val restarted = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(OfflineTrustedJwksSource {
+            TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        }), marker)
+        listOf(context, context.copy(
+            userId = "123e4567-e89b-42d3-a456-426614174099",
+            sessionId = "123e4567-e89b-42d3-a456-426614174098",
+            studentId = "123e4567-e89b-42d3-a456-426614174097",
+        )).forEach { candidate ->
+            assertFalse("Cold-start must wait for online context validation", restarted.activateFromStoredGrant(
+                OfflinePartition(candidate, OfflineModule.SUBJECTS),
+            ))
+        }
+    }
+
+    @Test
+    fun forbiddenGradePeriodRemainsInvalidAfterFreshBaseGrant() = runBlocking {
+        val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        val period1 = "123e4567-e89b-42d3-a456-426614174101"
+        val period2 = "123e4567-e89b-42d3-a456-426614174102"
+        for (period in listOf(period1, period2)) {
+            store.acceptAndStoreIssuedGrant(
+                grantSigner.issueForModules(context, setOf(OfflineModule.GRADES), time.wallClockMillis() / 1000, academicPeriodId = period),
+                jwks, context.userId, context.institutionId, context.role, context.deviceThumbprint,
+                setOf(OfflineModule.GRADES), expectedAcademicPeriodId = period, expectedContext = context,
+            )
+        }
+        val denied = OfflinePartition(context, OfflineModule.GRADES, period1)
+        assertTrue(store.activateFromStoredGrant(denied))
+        store.save(denied, "DENIED_GRADE_PERIOD".toByteArray(), time.wallClockMillis())
+        store.invalidateForbidden(denied)
+        assertTrue(database.grants().all().any { it.opaqueContextKey == "lumino-offline-authorization-blocked-v1" })
+
+        val baseModules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+        store.acceptAndStoreIssuedGrant(
+            grantSigner.issueForModules(context, baseModules, time.wallClockMillis() / 1000),
+            jwks, context.userId, context.institutionId, context.role, context.deviceThumbprint,
+            baseModules, expectedContext = context,
+        )
+        assertFalse(store.activateFromStoredGrant(denied))
+        val allowed = OfflinePartition(context, OfflineModule.GRADES, period2)
+        assertTrue(store.activateFromStoredGrant(allowed))
+    }
+
+    @Test
+    fun scopeInvalidationPersistsDenyMarkerBeforeKeyDeletionAndColdStartRemainsBlocked() = runBlocking {
+        val modules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+        val base = OfflinePartition(context, OfflineModule.SUBJECTS)
+        store.acceptAndStoreIssuedGrant(
+            grantSigner.issueForModules(context, modules, time.wallClockMillis() / 1000),
+            TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk)),
+            context.userId, context.institutionId, context.role, context.deviceThumbprint,
+            modules, expectedContext = context,
+        )
+        store.activateAfterVerifiedContext(base)
+        store.save(base, "SYNTHETIC_INVALIDATION_CANARY".toByteArray(), time.wallClockMillis())
+        provider.failRecordKeyDeletion = true
+
+        assertThrows(OfflinePersistenceUnavailableException::class.java) {
+            runBlocking { store.invalidateScope(base) }
+        }
+        assertNotNull(database.grants().find("lumino-offline-authorization-blocked-v1"))
+
+        provider.failRecordKeyDeletion = false
+        val reopened = OfflineSnapshotStore(database, provider, time, OfflineGrantVerifier(OfflineTrustedJwksSource {
+            TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
+        }), marker)
+        assertNull(reopened.restoreStoredGrant(context))
+        assertFalse(reopened.activateFromStoredGrant(base))
+        assertNull(reopened.read(base))
+        assertNotNull(database.grants().find("lumino-offline-authorization-blocked-v1"))
+    }
+
+    @Test
     fun authenticatorPersistsDenyMarkerBeforeTransientRefreshCanReturn() = runBlocking {
         val modules = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
         val jwks = TrustedOfflineJwks("synthetic-backend-test-keyset-v1", listOf(grantSigner.jwk))
@@ -985,6 +1176,51 @@ class OfflinePersistenceInstrumentedTest {
         val renewedOnline = acceptGrant(context, partition.module)
         store.activateAfterVerifiedContext(partition)
         assertNull(store.read(partition))
+        assertTrue(database.envelopes().all().isEmpty())
+    }
+
+    @Test
+    fun gradesFreshnessGrantAndSnapshotRetentionUseIndependentLimits() = runBlocking {
+        val originalGrant = acceptGrant(context, OfflineModule.GRADES)
+        store.activateAfterVerifiedContext(partition)
+        val snapshotDownloadedAt = time.elapsedRealtimeMillis()
+        store.save(partition, "GRADE_POLICY_CANARY".toByteArray(), time.wallClockMillis())
+
+        // Grades becomes stale after 15 minutes, while a valid grant still permits read-only access.
+        time.advance(15 * 60 * 1000L + 1L)
+        val stale = store.read(partition)
+        assertNotNull(stale)
+        assertTrue(stale!!.stale)
+        assertArrayEquals("GRADE_POLICY_CANARY".toByteArray(), stale.allowlistedPayload)
+
+        // Do not touch the snapshot at the old grant's expiry: a fresh online grant
+        // must independently restore access while its seven-day retention is valid.
+        time.advance(8 * 60 * 60 * 1000L - (15 * 60 * 1000L + 1L))
+        assertFalse(
+            "The original eight-hour grant no longer authorizes the Grades partition",
+            originalGrant.verified.authorizes(partition, time.elapsedRealtimeMillis(), time.bootCount()),
+        )
+        val snapshotAgeAtGrantExpiry = time.elapsedRealtimeMillis() - snapshotDownloadedAt
+        assertTrue(
+            "The seven-day snapshot retention window is still open at original grant expiry",
+            snapshotAgeAtGrantExpiry < 7 * 24 * 60 * 60 * 1000L,
+        )
+        assertNull("Store.read must deny the retained snapshot without a valid grant", store.read(partition))
+        assertEquals("Grant expiry alone must not purge an unexpired snapshot", 1, database.envelopes().all().size)
+        acceptGrant(context, OfflineModule.GRADES)
+        store.activateAfterVerifiedContext(partition)
+        val afterGrantRefresh = store.read(partition)
+        assertNotNull(afterGrantRefresh)
+        assertTrue(afterGrantRefresh!!.stale)
+        assertArrayEquals("GRADE_POLICY_CANARY".toByteArray(), afterGrantRefresh.allowlistedPayload)
+
+        // A second fresh grant cannot extend the physical snapshot's logical retention.
+        time.advance(7 * 24 * 60 * 60 * 1000L - 8 * 60 * 60 * 1000L - 1L)
+        acceptGrant(context, OfflineModule.GRADES)
+        store.activateAfterVerifiedContext(partition)
+        assertNotNull("Snapshot remains logically usable just before day seven", store.read(partition))
+        time.advance(1L)
+        assertNull("Snapshot is blocked at day seven even with a fresh grant", store.read(partition))
         assertTrue(database.envelopes().all().isEmpty())
     }
 
@@ -1476,9 +1712,11 @@ class OfflinePersistenceInstrumentedTest {
             modules: Set<OfflineModule>,
             iat: Long,
             durationSeconds: Long = 8 * 60 * 60,
+            academicPeriodId: String? = null,
         ): String {
             val header = b64("{\"alg\":\"ES256\",\"kid\":\"$kid\",\"typ\":\"lumino-offline-grant+jwt\"}".toByteArray())
-            val moduleJson = modules.joinToString(",") { module -> "{\"module\":\"${module.wireValue}\",\"methods\":[\"GET\"],\"filters\":{}}" }
+            val filter = academicPeriodId?.let { "\"academicPeriodId\":\"$it\"" }.orEmpty()
+            val moduleJson = modules.joinToString(",") { module -> "{\"module\":\"${module.wireValue}\",\"methods\":[\"GET\"],\"filters\":{$filter}}" }
             val payload = """{"iss":"lumino-backend","aud":"lumino-mobile-offline","v":1,"jti":"${UUID.randomUUID()}","iat":$iat,"nbf":$iat,"exp":${iat + durationSeconds},"sub":"${context.userId}","sid":"${context.sessionId}","cnf":{"jkt":"${context.deviceThumbprint}"},"schoolId":"${context.institutionId}","role":"STUDENT","studentId":"${context.studentId}","authVersion":${context.authVersion},"contextRevision":"${context.contextRevision}","modules":[$moduleJson],"scope":"READ_ONLY_LOCAL"}"""
             val encodedPayload = b64(payload.toByteArray())
             val input = "$header.$encodedPayload"

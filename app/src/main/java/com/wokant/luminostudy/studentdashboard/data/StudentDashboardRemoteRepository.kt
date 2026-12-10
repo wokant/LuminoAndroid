@@ -15,6 +15,8 @@ import com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem
 import com.wokant.luminostudy.offline.OfflineModule
 import com.wokant.luminostudy.offline.OfflinePartition
 import com.wokant.luminostudy.offline.OfflineSnapshotStore
+import com.wokant.luminostudy.offline.OfflineGrantCoordinator
+import com.wokant.luminostudy.offline.DisabledOfflineGrantCoordinator
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import javax.inject.Inject
@@ -23,28 +25,86 @@ class StudentDashboardRemoteRepository @Inject constructor(
     private val api: StudentDashboardApi,
     private val offlineSnapshotStore: OfflineSnapshotStore?,
     private val offlineContextResolver: OfflineAcademicContextResolver = DisabledOfflineAcademicContextResolver(),
+    private val offlineGrantCoordinator: OfflineGrantCoordinator = DisabledOfflineGrantCoordinator(),
 ) : StudentDashboardRepository {
-    constructor(api: StudentDashboardApi) : this(api, null, DisabledOfflineAcademicContextResolver())
-    override suspend fun loadGrades(context: StudentDashboardContext, academicPeriodId: String?) = if (
-        offlineContextResolver.isOfflineOnly(context)
-    ) Result.failure(StudentDashboardFailure.NetworkUnavailable.asException()) else try {
-        val response = api.grades(context.schoolId, context.academicYearId, academicPeriodId)
-        when {
-            response.isSuccessful -> response.body()?.let { Result.success(it.toDomain()) }
-                ?: Result.failure(StudentDashboardFailure.InvalidResponse.asException())
-            response.code() == 401 -> Result.failure(StudentDashboardFailure.Unauthorized.asException())
-            response.code() == 403 -> Result.failure(StudentDashboardFailure.Forbidden.asException())
-            response.code() == 400 -> Result.failure(StudentDashboardFailure.InvalidResponse.asException())
-            else -> Result.failure(StudentDashboardFailure.RequestFailed.asException())
+    constructor(api: StudentDashboardApi) : this(api, null, DisabledOfflineAcademicContextResolver(), DisabledOfflineGrantCoordinator())
+    override suspend fun loadGrades(context: StudentDashboardContext, academicPeriodId: String?) =
+        loadGradesSnapshot(context, academicPeriodId).map { it.value }
+
+    override suspend fun loadGradesSnapshot(
+        context: StudentDashboardContext,
+        academicPeriodId: String?,
+    ): Result<AcademicSnapshotResult<com.wokant.luminostudy.studentdashboard.domain.StudentGrades>> {
+        val offlineOnly = offlineContextResolver.isOfflineOnly(context)
+        val verifiedContext = offlineContextResolver.currentFor(context)
+        val requestedPeriod = academicPeriodId ?: if (offlineOnly) {
+            verifiedContext?.let { offlineSnapshotStore?.uniqueAuthorizedPeriod(it, OfflineModule.GRADES) }
+        } else null
+        if (offlineOnly) {
+            if (requestedPeriod == null) return Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
+            val scope = cacheScope(context, OfflineModule.GRADES, requestedPeriod)
+            return readOfflineGrades(context, requestedPeriod, scope)
+                ?: Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
         }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: ApiFailure.NotConfigured) {
-        Result.failure(StudentDashboardFailure.RequestFailed.asException())
-    } catch (_: IOException) {
-        Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
-    } catch (_: Exception) {
-        Result.failure(StudentDashboardFailure.RequestFailed.asException())
+        if (academicPeriodId != null && verifiedContext != null) {
+            try {
+                offlineGrantCoordinator.authorizeOnlineScope(verifiedContext, OfflineModule.GRADES, academicPeriodId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Online Grades remain available; no new snapshot is written without a valid grant.
+            }
+        }
+        val scope = academicPeriodId?.let { cacheScope(context, OfflineModule.GRADES, it) }
+        return try {
+            val response = api.grades(context.schoolId, context.academicYearId, academicPeriodId)
+            when {
+                response.isSuccessful -> response.body()?.let { body ->
+                    val value = body.toDomain()
+                    scope?.let { saveGrades(it, body, requireNotNull(academicPeriodId), context.academicYearId) }
+                    Result.success(AcademicSnapshotResult(value, AcademicSnapshotStatus()))
+                } ?: Result.failure(StudentDashboardFailure.InvalidResponse.asException())
+                response.code() == 401 -> {
+                    offlineSnapshotStore?.blockAfterUnauthorizedDurably()
+                    Result.failure(StudentDashboardFailure.Unauthorized.asException())
+                }
+                response.code() == 403 -> {
+                    try {
+                        scope?.let { offlineSnapshotStore?.invalidateForbidden(it.partition) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        return Result.failure(failure)
+                    }
+                    Result.failure(StudentDashboardFailure.Forbidden.asException())
+                }
+                response.code() == 400 -> Result.failure(StudentDashboardFailure.InvalidResponse.asException())
+                response.code() == 429 || response.code() in 500..599 ->
+                    readOfflineGrades(context, academicPeriodId, scope)
+                        ?: Result.failure(StudentDashboardFailure.RequestFailed.asException())
+                else -> Result.failure(StudentDashboardFailure.RequestFailed.asException())
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: ApiFailure.NotConfigured) {
+            Result.failure(StudentDashboardFailure.RequestFailed.asException())
+        } catch (_: IOException) {
+            readOfflineGrades(context, academicPeriodId, scope)
+                ?: Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
+        } catch (_: Exception) {
+            Result.failure(StudentDashboardFailure.RequestFailed.asException())
+        }
+    }
+
+    override suspend fun readStoredGrades(
+        context: StudentDashboardContext,
+        academicPeriodId: String,
+    ): AcademicSnapshotResult<com.wokant.luminostudy.studentdashboard.domain.StudentGrades>? {
+        if (academicPeriodId.isBlank()) return null
+        val verifiedContext = runCatching { offlineContextResolver.currentFor(context) }.getOrNull() ?: return null
+        if (verifiedContext.institutionId != context.schoolId || verifiedContext.role != "STUDENT") return null
+        val partition = OfflinePartition(verifiedContext, OfflineModule.GRADES, academicPeriodId)
+        return readOfflineGrades(context, academicPeriodId, CacheScope(partition, 0L))?.getOrNull()
     }
 
     override suspend fun loadAttendance(context: StudentDashboardContext, filters: StudentAttendanceFilters) = if (
@@ -223,12 +283,28 @@ class StudentDashboardRemoteRepository @Inject constructor(
 
     private data class CacheScope(val partition: OfflinePartition, val writeGeneration: Long)
 
-    private suspend fun cacheScope(context: StudentDashboardContext, module: OfflineModule): CacheScope? =
+    private suspend fun saveGrades(
+        scope: CacheScope,
+        body: com.wokant.luminostudy.studentdashboard.data.remote.ApiStudentGradesResponseDto,
+        academicPeriodId: String,
+        academicYearId: String?,
+    ) {
+        runCatching {
+            val payload = OfflineAcademicSnapshotCodec.encodeGrades(body, academicPeriodId, academicYearId)
+            offlineSnapshotStore?.save(scope.partition, payload, System.currentTimeMillis(), scope.writeGeneration)
+        }
+    }
+
+    private suspend fun cacheScope(
+        context: StudentDashboardContext,
+        module: OfflineModule,
+        academicPeriodId: String? = null,
+    ): CacheScope? =
         runCatching {
             val store = offlineSnapshotStore ?: return null
             val offlineContext = offlineContextResolver.currentFor(context) ?: return null
             if (offlineContext.institutionId != context.schoolId || offlineContext.role != "STUDENT") return null
-            val partition = OfflinePartition(offlineContext, module, academicPeriodId = null)
+            val partition = OfflinePartition(offlineContext, module, academicPeriodId = academicPeriodId)
             if (!store.activateAuthorizedPartition(partition)) return null
             CacheScope(partition, store.captureWriteGeneration())
         }.getOrNull()
@@ -275,6 +351,23 @@ class StudentDashboardRemoteRepository @Inject constructor(
         val snapshot = runCatching { offlineSnapshotStore?.read(scope.partition) }.getOrNull() ?: return null
         val value = runCatching { OfflineAcademicSnapshotCodec.decodeSchedule(snapshot.allowlistedPayload) }.getOrNull() ?: return null
         return Result.success(AcademicSnapshotResult(value, AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis, snapshot.displayAuthorization)))
+    }
+
+    private suspend fun readOfflineGrades(
+        context: StudentDashboardContext,
+        academicPeriodId: String?,
+        initialScope: CacheScope?,
+    ): Result<AcademicSnapshotResult<com.wokant.luminostudy.studentdashboard.domain.StudentGrades>>? {
+        val periodId = academicPeriodId ?: return null
+        val scope = initialScope ?: cacheScope(context, OfflineModule.GRADES, periodId) ?: return null
+        val snapshot = runCatching { offlineSnapshotStore?.read(scope.partition) }.getOrNull() ?: return null
+        val value = runCatching {
+            OfflineAcademicSnapshotCodec.decodeGrades(snapshot.allowlistedPayload, periodId)
+        }.getOrNull() ?: return null
+        return Result.success(AcademicSnapshotResult(
+            value,
+            AcademicSnapshotStatus(true, snapshot.stale, snapshot.lastUpdatedEpochMillis, snapshot.displayAuthorization),
+        ))
     }
 }
 

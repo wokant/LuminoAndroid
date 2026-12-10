@@ -53,29 +53,41 @@ fun StudentGradesScreen(
     var selectedPeriod by rememberSaveable(selectionScopeKey) { mutableStateOf<String?>(null) }
     when (state) {
         StudentGradesUiState.Idle, StudentGradesUiState.Loading -> LoadingScreen(R.string.student_grades_loading, modifier)
-        is StudentGradesUiState.Success -> GradesContent(state.grades, selectedPeriod, { periodId ->
+        is StudentGradesUiState.Success -> GradesContent(state.grades, state.snapshotStatus, selectedPeriod ?: restoredOfflinePeriod(state.grades, state.snapshotStatus), { periodId ->
             selectedPeriod = periodId
             onPeriodSelected(periodId)
         }, modifier)
-        is StudentGradesUiState.Empty -> EmptyScreen(
-            title = R.string.nav_grades,
-            message = if (state.grades.hasActiveEnrollment) R.string.student_grades_empty else R.string.student_grades_no_enrollment,
-            modifier = modifier,
-            showReset = state.grades.periods.isNotEmpty(),
-            onReset = { selectedPeriod = null; onPeriodSelected(null) }
-        )
+        is StudentGradesUiState.Empty -> Column(modifier) {
+            OfflineSnapshotStatusLabel(state.snapshotStatus, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            EmptyScreen(
+                title = R.string.nav_grades,
+                message = if (state.grades.hasActiveEnrollment) R.string.student_grades_empty else R.string.student_grades_no_enrollment,
+                modifier = Modifier,
+                showReset = state.grades.periods.isNotEmpty() && !state.snapshotStatus.offline,
+                onReset = { selectedPeriod = null; onPeriodSelected(null) }
+            )
+        }
         else -> FailureScreen(state.gradesFailureMessage(), R.string.nav_grades, { onRetry(selectedPeriod) }, modifier)
     }
 }
 
 @Composable
-private fun GradesContent(grades: StudentGrades, selectedPeriod: String?, onPeriodSelected: (String?) -> Unit, modifier: Modifier) {
+private fun GradesContent(
+    grades: StudentGrades,
+    snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus,
+    selectedPeriod: String?,
+    onPeriodSelected: (String?) -> Unit,
+    modifier: Modifier,
+) {
     var expanded by remember { mutableStateOf(false) }
     LazyColumn(
         modifier = modifier.fillMaxSize().testTag("student-grades-content"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (snapshotStatus.offline || snapshotStatus.stale) {
+            item(key = "snapshot-status") { OfflineSnapshotStatusLabel(snapshotStatus) }
+        }
         if (grades.periods.isNotEmpty()) {
             item(key = "period-filter") {
                 Column {
@@ -83,7 +95,7 @@ private fun GradesContent(grades: StudentGrades, selectedPeriod: String?, onPeri
                         Text(grades.periods.firstOrNull { it.id == selectedPeriod }?.name ?: stringResource(R.string.student_academic_all_periods))
                     }
                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        DropdownMenuItem(
+                        if (!snapshotStatus.offline) DropdownMenuItem(
                             text = { Text(stringResource(R.string.student_academic_all_periods)) },
                             onClick = { expanded = false; onPeriodSelected(null) }
                         )
@@ -98,33 +110,47 @@ private fun GradesContent(grades: StudentGrades, selectedPeriod: String?, onPeri
             }
         }
         grades.academicYearName?.let { year -> item(key = "academic-year") { Text(year, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
-        items(grades.items, key = StudentGradeItem::id) { grade -> GradeCard(grade) }
+        items(grades.items, key = StudentGradeItem::id) { grade -> GradeCard(grade, offline = snapshotStatus.offline || snapshotStatus.stale) }
     }
 }
 
+private fun restoredOfflinePeriod(
+    grades: StudentGrades,
+    status: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus,
+): String? = if (status.offline && grades.periods.size == 1) grades.periods.single().id else null
+
 @Composable
-private fun GradeCard(grade: StudentGradeItem) {
+private fun GradeCard(grade: StudentGradeItem, offline: Boolean) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = MaterialTheme.shapes.large
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(grade.assessmentName, style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (offline && grade.assessmentName.isBlank()) stringResource(R.string.student_grade_offline_assessment)
+                else grade.assessmentName,
+                style = MaterialTheme.typography.titleMedium
+            )
             Text(
                 grade.score?.let { score -> grade.maxScore?.let { max -> stringResource(R.string.dashboard_grade_score_of, score, max) } ?: score }
                     ?: stringResource(R.string.student_grade_not_published),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.primary
             )
-            Text(stringResource(R.string.student_grade_course_subject, grade.classroomName, grade.subjectName), style = MaterialTheme.typography.bodyMedium)
-            Text(stringResource(R.string.student_grade_period_teacher, grade.periodName, grade.teacherName), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(
-                stringResource(R.string.student_grade_created_at, StudentDashboardFormatting.dateOrDateTime(grade.createdAt, Locale.getDefault())),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            grade.comment?.takeIf(String::isNotBlank)?.let { comment ->
+            if (offline) {
+                Text(grade.subjectName, style = MaterialTheme.typography.bodyMedium)
+                Text(grade.periodName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Text(stringResource(R.string.student_grade_course_subject, grade.classroomName, grade.subjectName), style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.student_grade_period_teacher, grade.periodName, grade.teacherName), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    stringResource(R.string.student_grade_created_at, StudentDashboardFormatting.dateOrDateTime(grade.createdAt, Locale.getDefault())),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            grade.comment?.takeIf { !offline && it.isNotBlank() }?.let { comment ->
                 Text(stringResource(R.string.student_grade_comment_label), style = MaterialTheme.typography.labelLarge)
                 Text(comment, style = MaterialTheme.typography.bodyMedium)
             }

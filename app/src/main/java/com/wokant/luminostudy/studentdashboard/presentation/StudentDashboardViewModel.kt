@@ -84,8 +84,16 @@ sealed interface StudentScheduleUiState {
 sealed interface StudentGradesUiState {
     data object Idle : StudentGradesUiState
     data object Loading : StudentGradesUiState
-    data class Empty(val grades: StudentGrades) : StudentGradesUiState
-    data class Success(val grades: StudentGrades) : StudentGradesUiState
+    data class Empty(
+        val grades: StudentGrades,
+        val snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus =
+            com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus(),
+    ) : StudentGradesUiState
+    data class Success(
+        val grades: StudentGrades,
+        val snapshotStatus: com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus =
+            com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus(),
+    ) : StudentGradesUiState
     data object Unauthorized : StudentGradesUiState
     data object Forbidden : StudentGradesUiState
     data object InvalidResponse : StudentGradesUiState
@@ -129,8 +137,10 @@ class StudentDashboardViewModel @Inject constructor(
     private var subjectsDisplayJob: Job? = null
     private var scheduleDisplayJob: Job? = null
     private var gradesJob: Job? = null
+    private var gradesDisplayJob: Job? = null
     private var attendanceJob: Job? = null
     private var activeContext: MobileContext? = null
+    private var activeGradesPeriodId: String? = null
     private var handledNetworkLoss = connectivity.network.value.lossRevision
     private var verifiedNetworkRevision = handledNetworkLoss
 
@@ -161,9 +171,11 @@ class StudentDashboardViewModel @Inject constructor(
             loadJob?.cancel()
             mutableState.value = StudentDashboardUiState.NetworkUnavailable
         }
-        if (mutableGradesState.value != StudentGradesUiState.Idle) {
+        val currentGrades = mutableGradesState.value as? StudentGradesUiState.Success
+        if (mutableGradesState.value != StudentGradesUiState.Idle && currentGrades?.snapshotStatus?.offline != true) {
             gradesJob?.cancel()
             mutableGradesState.value = StudentGradesUiState.NetworkUnavailable
+            activeGradesPeriodId?.let { periodId -> loadStoredGrades(context, periodId, revision) }
         }
         if (mutableAttendanceState.value != StudentAttendanceUiState.Idle) {
             attendanceJob?.cancel()
@@ -212,6 +224,9 @@ class StudentDashboardViewModel @Inject constructor(
     fun clearGrades() {
         gradesJob?.cancel()
         gradesJob = null
+        gradesDisplayJob?.cancel()
+        gradesDisplayJob = null
+        activeGradesPeriodId = null
         mutableGradesState.value = StudentGradesUiState.Idle
     }
 
@@ -223,7 +238,10 @@ class StudentDashboardViewModel @Inject constructor(
 
     fun loadGrades(context: MobileContext, academicPeriodId: String? = null) {
         prepareContext(context)
+        activeGradesPeriodId = academicPeriodId
         gradesJob?.cancel()
+        gradesDisplayJob?.cancel()
+        gradesDisplayJob = null
         if (context.role != MobileRole.STUDENT) {
             mutableGradesState.value = StudentGradesUiState.Idle
             return
@@ -236,11 +254,15 @@ class StudentDashboardViewModel @Inject constructor(
             mutableGradesState.value = StudentGradesUiState.Loading
             try {
                 val coroutineContext = currentCoroutineContext()
-                loadStudentDashboard.loadGrades(StudentDashboardContext(context.schoolId), academicPeriodId).fold(
-                    onSuccess = { grades ->
+                loadStudentDashboard.loadGradesSnapshot(StudentDashboardContext(context.schoolId), academicPeriodId).fold(
+                    onSuccess = { snapshot ->
                         coroutineContext.ensureActive()
-                        mutableGradesState.value = if (grades.items.isEmpty()) StudentGradesUiState.Empty(grades)
-                        else StudentGradesUiState.Success(grades)
+                        val grades = snapshot.value
+                        mutableGradesState.value = if (grades.items.isEmpty()) {
+                            StudentGradesUiState.Empty(grades, snapshot.status)
+                        } else {
+                            StudentGradesUiState.Success(grades, snapshot.status)
+                        }
                     },
                     onFailure = { failure ->
                         coroutineContext.ensureActive()
@@ -416,6 +438,12 @@ class StudentDashboardViewModel @Inject constructor(
     // A new frame after resuming must not rely on a timer suspended during device sleep.
     fun recheckOfflineSnapshotAccess() {
         discardOnlineStatesAfterNetworkLoss()
+        val grades = mutableGradesState.value as? StudentGradesUiState.Success
+        if (grades?.snapshotStatus?.offline == true && grades.snapshotStatus.displayAuthorization?.isValid() != true) {
+            gradesDisplayJob?.cancel()
+            gradesDisplayJob = null
+            mutableGradesState.value = StudentGradesUiState.NetworkUnavailable
+        }
         val subjects = mutableSubjectsState.value as? StudentSubjectsUiState.Success
         if (subjects?.snapshotStatus?.offline == true && subjects.snapshotStatus.displayAuthorization?.isValid() != true) {
             subjectsDisplayJob?.cancel()
@@ -428,6 +456,33 @@ class StudentDashboardViewModel @Inject constructor(
             scheduleDisplayJob?.cancel()
             scheduleDisplayJob = null
             mutableScheduleState.value = StudentScheduleUiState.NetworkUnavailable
+        }
+    }
+
+    private fun loadStoredGrades(context: MobileContext, periodId: String, networkLossRevision: Long) {
+        gradesJob = viewModelScope.launch {
+            val snapshot = runCatching {
+                loadStudentDashboard.readStoredGrades(StudentDashboardContext(context.schoolId), periodId)
+            }.getOrNull()
+            currentCoroutineContext().ensureActive()
+            if (activeContext != context || connectivity.network.value.lossRevision != networkLossRevision ||
+                !connectivity.isKnownOffline()
+            ) return@launch
+            val authorization = snapshot?.status?.displayAuthorization
+            if (snapshot == null || !snapshot.status.offline || authorization?.isValid() != true) {
+                mutableGradesState.value = StudentGradesUiState.NetworkUnavailable
+                return@launch
+            }
+            mutableGradesState.value = if (snapshot.value.items.isEmpty()) {
+                StudentGradesUiState.Empty(snapshot.value, snapshot.status)
+            } else {
+                StudentGradesUiState.Success(snapshot.value, snapshot.status)
+            }
+            gradesDisplayJob?.cancel()
+            gradesDisplayJob = viewModelScope.launch {
+                authorization.awaitEnd()
+                recheckOfflineSnapshotAccess()
+            }
         }
     }
 

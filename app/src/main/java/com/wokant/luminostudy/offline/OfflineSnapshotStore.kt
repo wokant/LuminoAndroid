@@ -114,7 +114,7 @@ class OfflineSnapshotStore(
     internal suspend fun acceptAndStoreGrant(
         compactJws: String,
         expectedContext: OfflineContext,
-        expectedGeneration: Long,
+        expectedGeneration: Long = generation.get(),
     ): AcceptedOfflineGrant = mutex.withLock {
         if (securityBlocked) throw OfflinePersistenceUnavailableException()
         if (expectedGeneration != generation.get()) throw OfflineGrantRejectedException()
@@ -139,7 +139,10 @@ class OfflineSnapshotStore(
         expectedRole: String,
         expectedDeviceThumbprint: String,
         expectedModules: Set<OfflineModule>,
-        expectedGeneration: Long,
+        expectedGeneration: Long = generation.get(),
+        expectedAcademicPeriodId: String? = null,
+        expectedContext: OfflineContext? = null,
+        replacePriorIssuedContexts: Boolean = expectedAcademicPeriodId == null,
     ): AcceptedIssuedOfflineGrant {
         val bootCount = time.bootCount() ?: throw OfflineGrantRejectedException()
         suspend fun accept(waiting: OfflineGrantStartsLater? = null): AcceptedIssuedOfflineGrant = mutex.withLock {
@@ -159,12 +162,14 @@ class OfflineSnapshotStore(
                 expectedRole = expectedRole,
                 expectedDeviceThumbprint = expectedDeviceThumbprint,
                 expectedModules = expectedModules,
+                expectedAcademicPeriodId = expectedAcademicPeriodId,
+                expectedContext = expectedContext,
                 wallClockMillis = time.wallClockMillis(),
                 elapsedRealtimeMillis = elapsedNow,
                 bootCount = bootCount,
                 mayWaitForStart = waiting == null,
             )
-            persistAcceptedGrant(context, accepted, expectedGeneration, replacePriorIssuedContexts = true)
+            persistAcceptedGrant(context, accepted, expectedGeneration, replacePriorIssuedContexts)
             AcceptedIssuedOfflineGrant(context, accepted)
         }
         return try {
@@ -182,7 +187,7 @@ class OfflineSnapshotStore(
         expectedGeneration: Long,
         replacePriorIssuedContexts: Boolean = false,
     ) {
-        val contextTag = requireAvailableStorage { grantStorageKey(context) }
+        val contextTag = requireAvailableStorage { grantStorageKey(context, accepted.verified.claims) }
         val (alias, encrypted) = requireAvailableStorage {
             keys.encryptNewRecord(encodeGrant(context, accepted), grantAad(contextTag))
         }
@@ -191,25 +196,47 @@ class OfflineSnapshotStore(
                 if (securityBlocked) throw OfflinePersistenceUnavailableException()
                 if (expectedGeneration != generation.get()) throw OfflineGrantRejectedException()
                 val grants = database.grants()
-                val prior = if (replacePriorIssuedContexts) {
-                    grants.all().filter { it.opaqueContextKey != DURABLE_BLOCK_KEY }
-                } else {
-                    listOfNotNull(grants.find(contextTag))
-                }
+                val allPrior = grants.all().filter { it.opaqueContextKey != DURABLE_BLOCK_KEY }
+                val preservedSameContext = if (replacePriorIssuedContexts) {
+                    allPrior.filter { row ->
+                        runCatching {
+                            val stored = decodeGrant(keys.decryptRecord(
+                                row.keyAlias,
+                                row.nonce,
+                                row.ciphertext,
+                                grantAad(row.opaqueContextKey),
+                            ))
+                            stored.contextCanonical.contentEquals(context.canonical())
+                        }.getOrDefault(false)
+                    }.mapTo(mutableSetOf()) { it.opaqueContextKey }
+                } else emptySet()
+                val prior = mutableListOf<OfflineGrantEntity>()
                 grants.upsert(OfflineGrantEntity(contextTag, alias, encrypted.nonce, encrypted.bytes))
-                if (replacePriorIssuedContexts) {
-                    // A rotated session is a different signed context.
-                    grants.deleteAllExcept(contextTag)
-                } else {
-                    grants.delete(DURABLE_BLOCK_KEY)
+                for (row in allPrior) {
+                    val isReplacement = row.opaqueContextKey == contextTag
+                    val isOtherContext = replacePriorIssuedContexts && row.opaqueContextKey !in preservedSameContext
+                    if (isReplacement || isOtherContext) {
+                        // The upsert above already replaced this primary key. Deleting it here
+                        // would also delete the newly accepted grant and leave the scope closed.
+                        if (!isReplacement) grants.delete(row.opaqueContextKey)
+                        prior += row
+                    }
                 }
+                grants.delete(DURABLE_BLOCK_KEY)
                 prior
             }
         } catch (error: Exception) {
             requireAvailableStorage { keys.deleteRecordKey(alias) }
             throw error
         }
-        if (superseded.any { it.opaqueContextKey != contextTag }) generation.incrementAndGet()
+        if (superseded.any { row ->
+                val oldContext = runCatching {
+                    decodeGrant(keys.decryptRecord(row.keyAlias, row.nonce, row.ciphertext, grantAad(row.opaqueContextKey)))
+                        .contextCanonical
+                }.getOrNull()
+                oldContext != null && !oldContext.contentEquals(context.canonical())
+            }
+        ) generation.incrementAndGet()
         superseded.forEach { requireAvailableStorage { keys.deleteRecordKey(it.keyAlias) } }
         requireAvailableStorage { denialMarker.clear() }
         displayGrant.value = null
@@ -221,6 +248,37 @@ class OfflineSnapshotStore(
         if (durableBlockPresent()) return@withLock null
         restoreStoredGrantLocked(expectedContext)
     }
+
+    /** Returns one live period grant only when it uniquely authorizes the requested partition. */
+    suspend fun uniqueAuthorizedPeriod(context: OfflineContext, module: OfflineModule): String? = mutex.withLock {
+        if (securityBlocked || durableBlockPresent()) return@withLock null
+        purgeExpiredLocked()
+        restoredGrantsLocked(context)
+            ?.filter { it.verified.claims.modules.keys == setOf(module) && it.verified.claims.modules[module] != null }
+            ?.singleOrNull()?.verified?.claims?.modules?.get(module)
+    }
+
+    suspend fun authorizedGrantId(partition: OfflinePartition): String? = mutex.withLock {
+        if (securityBlocked || durableBlockPresent()) return@withLock null
+        purgeExpiredLocked()
+        restoredGrantsLocked(partition.context)
+            ?.filter { it.verified.authorizes(partition, time.elapsedRealtimeMillis(), time.bootCount()) }
+            ?.singleOrNull()?.verified?.claims?.jti
+    }
+
+    suspend fun invalidateScope(partition: OfflinePartition) = mutex.withLock {
+        closeAuthorizationLocked()
+        securityBlocked = true
+        persistDurableBlockMarker()
+        requireAvailableStorage {
+            invalidateOneLocked(partition)
+            invalidateGrantLocked(partition)
+        }
+        securityBlocked = false
+    }
+
+    suspend fun activateFromStoredGrant(partition: OfflinePartition): Boolean =
+        runCatching { activateAfterVerifiedContext(partition); true }.getOrDefault(false)
 
     suspend fun activateAuthorizedPartition(partition: OfflinePartition): Boolean =
         runCatching { activateAfterVerifiedContext(partition); true }.getOrDefault(false)
@@ -236,7 +294,7 @@ class OfflineSnapshotStore(
         persistDurableBlockMarker()
         requireAvailableStorage {
             invalidateOneLocked(partition)
-            invalidateGrantLocked(partition.context)
+            invalidateGrantLocked(partition)
         }
         securityBlocked = false
     }
@@ -382,42 +440,64 @@ class OfflineSnapshotStore(
     /** Remains closed after any failed logout/key invalidation. A new process starts closed. */
     suspend fun activateAfterVerifiedContext(partition: OfflinePartition) = mutex.withLock {
         if (securityBlocked) throw OfflinePersistenceUnavailableException()
-        val grant = activeGrant ?: throw OfflineGrantRejectedException()
+        val onlineGrant = activeGrant ?: throw OfflineGrantRejectedException()
         if (durableBlockPresent()) throw OfflineGrantRejectedException()
-        val accepted = restoreStoredGrantLocked(partition.context) ?: throw OfflineGrantRejectedException()
-        if (accepted.verified.claims != grant.claims || accepted.verified.anchor != grant.anchor ||
-            !grant.authorizes(partition, time.elapsedRealtimeMillis(), time.bootCount())
+        val accepted = restoredGrantsLocked(partition.context)
+            ?.filter { it.verified.authorizes(partition, time.elapsedRealtimeMillis(), time.bootCount()) }
+            ?.singleOrNull() ?: throw OfflineGrantRejectedException()
+        if (onlineGrant.claims.userId != partition.context.userId ||
+            onlineGrant.claims.institutionId != partition.context.institutionId ||
+            onlineGrant.claims.role != partition.context.role ||
+            onlineGrant.claims.studentId != partition.context.studentId ||
+            onlineGrant.claims.sessionId != partition.context.sessionId ||
+            onlineGrant.claims.deviceThumbprint != partition.context.deviceThumbprint ||
+            onlineGrant.claims.authVersion != partition.context.authVersion ||
+            onlineGrant.claims.contextRevision != partition.context.contextRevision ||
+            onlineGrant.anchor.bootCount != time.bootCount()
         ) {
             throw OfflineGrantRejectedException()
         }
-        displayGrant.value = grant
+        activeGrant = accepted.verified
+        displayGrant.value = accepted.verified
     }
 
     private suspend fun restoreStoredGrantLocked(expectedContext: OfflineContext): AcceptedOfflineGrant? {
         if (securityBlocked || durableBlockPresent()) return null
-        val contextTag = readAvailableStorage { grantStorageKey(expectedContext) } ?: return null
-        val row = readAvailableStorage { database.grants().find(contextTag) } ?: return null
-        return try {
-            val stored = decodeGrant(keys.decryptRecord(row.keyAlias, row.nonce, row.ciphertext, grantAad(contextTag)))
-            if (!stored.contextCanonical.contentEquals(expectedContext.canonical())) {
+        val candidates = restoredGrantsLocked(expectedContext) ?: return null
+        return candidates.singleOrNull()
+    }
+
+    private suspend fun restoredGrantsLocked(expectedContext: OfflineContext): List<AcceptedOfflineGrant>? {
+        val rows = readAvailableStorage { database.grants().all() } ?: return null
+        val result = mutableListOf<AcceptedOfflineGrant>()
+        for (row in rows) {
+            if (row.opaqueContextKey == DURABLE_BLOCK_KEY) continue
+            try {
+                val stored = decodeGrant(
+                    keys.decryptRecord(row.keyAlias, row.nonce, row.ciphertext, grantAad(row.opaqueContextKey)),
+                )
+                if (!stored.contextCanonical.contentEquals(expectedContext.canonical())) continue
+                val verified = grantVerifier.restoreStored(
+                    compactJws = stored.compactJws,
+                    trustedJwks = stored.trustedJwks,
+                    anchor = stored.anchor,
+                    currentContext = expectedContext,
+                    currentElapsedRealtimeMillis = time.elapsedRealtimeMillis(),
+                    currentBootCount = time.bootCount(),
+                )
+                if (row.opaqueContextKey != grantStorageKey(expectedContext, verified.claims)) {
+                    readAvailableStorage { invalidateGrantEntity(row) }
+                    return null
+                }
+                result += AcceptedOfflineGrant(stored.compactJws, stored.trustedJwks, verified)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
                 readAvailableStorage { invalidateGrantEntity(row) }
                 return null
             }
-            val verified = grantVerifier.restoreStored(
-                compactJws = stored.compactJws,
-                trustedJwks = stored.trustedJwks,
-                anchor = stored.anchor,
-                currentContext = expectedContext,
-                currentElapsedRealtimeMillis = time.elapsedRealtimeMillis(),
-                currentBootCount = time.bootCount(),
-            )
-            AcceptedOfflineGrant(stored.compactJws, stored.trustedJwks, verified)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            readAvailableStorage { invalidateGrantEntity(row) }
-            null
         }
+        return result
     }
 
     private fun blockForStorageFailure() {
@@ -489,8 +569,12 @@ class OfflineSnapshotStore(
         invalidateEntity(row)
     }
 
-    private suspend fun invalidateGrantLocked(context: OfflineContext) {
-        val row = database.grants().find(grantStorageKey(context)) ?: return
+    private suspend fun invalidateGrantLocked(partition: OfflinePartition) {
+        val grants = restoredGrantsLocked(partition.context) ?: return
+        val accepted = grants.singleOrNull {
+            it.verified.authorizes(partition, time.elapsedRealtimeMillis(), time.bootCount())
+        } ?: return
+        val row = database.grants().find(grantStorageKey(partition.context, accepted.verified.claims)) ?: return
         invalidateGrantEntity(row)
     }
 
@@ -510,6 +594,20 @@ class OfflineSnapshotStore(
     private fun grantStorageKey(context: OfflineContext): String = keys.opaquePartitionTag(
         lengthPrefixedBytes(listOf("lumino-offline-grant-key-v1".toByteArray(Charsets.UTF_8), context.canonical())),
     )
+
+    private fun grantStorageKey(context: OfflineContext, claims: OfflineGrantClaims): String {
+        if (claims.modules.keys == BASE_CONTEXT_MODULES && claims.modules.values.all { it == null }) {
+            return grantStorageKey(context)
+        }
+        val scopes = claims.modules.entries.sortedBy { it.key.wireValue }.map { (module, period) ->
+            lengthPrefixed(listOf(module.wireValue, period.orEmpty()))
+        }
+        return keys.opaquePartitionTag(lengthPrefixedBytes(listOf(
+            "lumino-offline-grant-scope-key-v1".toByteArray(Charsets.UTF_8),
+            context.canonical(),
+            lengthPrefixedBytes(scopes),
+        )))
+    }
 
     private fun encodeGrant(context: OfflineContext, accepted: AcceptedOfflineGrant): ByteArray = ByteArrayOutputStream().use { bytes ->
         DataOutputStream(bytes).use { out ->
@@ -639,5 +737,6 @@ class OfflineSnapshotStore(
         const val MAX_GRANT_BYTES = 8192
         const val MAX_TEXT_BYTES = 128
         const val MAX_TRUSTED_KEYS = 8
+        val BASE_CONTEXT_MODULES = setOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
     }
 }

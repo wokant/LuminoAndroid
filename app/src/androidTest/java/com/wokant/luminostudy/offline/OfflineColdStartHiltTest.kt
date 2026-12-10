@@ -572,7 +572,7 @@ internal class ProcessFixtureKeys(private val delegate: OfflineCryptoKeyProvider
 }
 
 /** Android Keystore aliases for the isolated instrumentation fixture on an emulator. */
-private class EmulatorProcessKeys(runId: String) : OfflineCryptoKeyProvider {
+internal class EmulatorProcessKeys(runId: String) : OfflineCryptoKeyProvider {
     init { require(runId.matches(Regex("^[a-f0-9]{32}$"))) }
     private val prefix = "lumino.androidTest.process.$runId."
     private val index = prefix + "index"
@@ -673,7 +673,7 @@ internal class ColdStartAuthRepository(
 
 }
 
-private object ColdStartFixture {
+internal object ColdStartFixture {
     const val SUBJECT_NAME = "Synthetic Cold-start Mathematics"
     const val SUBJECT_CODE = "MAT-COLD"
 
@@ -746,7 +746,7 @@ private object ColdStartFixture {
     }
 }
 
-private class SyntheticGrantSigner {
+internal class SyntheticGrantSigner {
     private val pair: KeyPair = KeyPairGenerator.getInstance("EC")
         .apply { initialize(ECGenParameterSpec("secp256r1")) }
         .generateKeyPair()
@@ -754,9 +754,20 @@ private class SyntheticGrantSigner {
     private val kid = base64Url(MessageDigest.getInstance("SHA-256").digest(pair.public.encoded))
     val jwk = OfflinePublicJwk(kid, "EC", "P-256", base64Url(fixed(publicKey.w.affineX)), base64Url(fixed(publicKey.w.affineY)))
 
-    fun issue(context: OfflineContext, issuedAtSeconds: Long): String {
+    fun issue(context: OfflineContext, issuedAtSeconds: Long): String = issueWithModules(
+        context,
+        issuedAtSeconds,
+        """{"module":"subjects","methods":["GET"],"filters":{}},{"module":"schedule","methods":["GET"],"filters":{}}""",
+    )
+
+    fun issueGrades(context: OfflineContext, periodId: String, issuedAtSeconds: Long): String = issueWithModules(
+        context,
+        issuedAtSeconds,
+        """{"module":"grades","methods":["GET"],"filters":{"academicPeriodId":"$periodId"}}""",
+    )
+
+    private fun issueWithModules(context: OfflineContext, issuedAtSeconds: Long, modules: String): String {
         val header = base64Url("""{"alg":"ES256","kid":"$kid","typ":"lumino-offline-grant+jwt"}""".toByteArray())
-        val modules = """{"module":"subjects","methods":["GET"],"filters":{}},{"module":"schedule","methods":["GET"],"filters":{}}"""
         val claims = """{"iss":"lumino-backend","aud":"lumino-mobile-offline","v":1,"jti":"${UUID.randomUUID()}","iat":$issuedAtSeconds,"nbf":$issuedAtSeconds,"exp":${issuedAtSeconds + 28_800},"sub":"${context.userId}","sid":"${context.sessionId}","cnf":{"jkt":"${context.deviceThumbprint}"},"schoolId":"${context.institutionId}","role":"STUDENT","studentId":"${context.studentId}","authVersion":${context.authVersion},"contextRevision":"${context.contextRevision}","modules":[$modules],"scope":"READ_ONLY_LOCAL"}"""
         val signingInput = "$header.${base64Url(claims.toByteArray())}"
         val derSignature = Signature.getInstance("SHA256withECDSA").run {
