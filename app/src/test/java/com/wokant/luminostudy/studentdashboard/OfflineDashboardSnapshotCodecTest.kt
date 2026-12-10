@@ -47,6 +47,24 @@ class OfflineDashboardSnapshotCodecTest {
         }
     }
 
+    @Test
+    fun acceptsOffsetTimestampsAndRejectsReversedEvents() {
+        val offsetFixture = dashboardFixture
+            .replace("2026-03-03T09:00:00Z", "2026-03-03T10:00:00+01:00")
+            .replace("2026-03-03T10:00:00Z", "2026-03-03T11:00:00+01:00")
+        val response = Json.decodeFromString<ApiStudentDashboardResponseDto>(offsetFixture)
+        assertTrue(OfflineDashboardSnapshotCodec.decode(OfflineDashboardSnapshotCodec.encode(response, YEAR_ID)).events.isNotEmpty())
+
+        val reversed = dashboardFixture.replace(
+            "2026-03-03T10:00:00Z",
+            "2026-03-03T08:00:00Z",
+        )
+        val reversedResponse = Json.decodeFromString<ApiStudentDashboardResponseDto>(reversed)
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            OfflineDashboardSnapshotCodec.encode(reversedResponse, YEAR_ID)
+        }
+    }
+
     private companion object {
         const val YEAR_ID = "123e4567-e89b-42d3-a456-426614174001"
         const val OTHER_YEAR_ID = "123e4567-e89b-42d3-a456-426614174009"

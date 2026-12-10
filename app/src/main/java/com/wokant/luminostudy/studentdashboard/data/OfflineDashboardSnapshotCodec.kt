@@ -8,7 +8,7 @@ import com.wokant.luminostudy.studentdashboard.domain.DashboardTask
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboard
 import java.math.BigDecimal
 import java.text.Normalizer
-import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -82,7 +82,7 @@ internal object OfflineDashboardSnapshotCodec {
         val events = response.events.map { event ->
             val startsAt = instant(event.startsAt)
             val endsAt = instant(event.endsAt)
-            require(Instant.parse(startsAt) <= Instant.parse(endsAt))
+            require(OffsetDateTime.parse(startsAt).toInstant() <= OffsetDateTime.parse(endsAt).toInstant())
             CachedDashboardEvent(uuid(event.id).lowercase(), startsAt, endsAt)
         }
         val summaries = response.summary.map { summary ->
@@ -131,7 +131,9 @@ internal object OfflineDashboardSnapshotCodec {
                 startsAt = instant(it.startsAt),
                 endsAt = instant(it.endsAt),
                 location = null,
-            ).also { event -> require(Instant.parse(event.startsAt) <= Instant.parse(event.endsAt)) }
+            ).also { event ->
+                require(OffsetDateTime.parse(event.startsAt).toInstant() <= OffsetDateTime.parse(event.endsAt).toInstant())
+            }
         }
         val summaries = cached.summaries.map {
             uuid(it.periodId)
@@ -152,7 +154,7 @@ internal object OfflineDashboardSnapshotCodec {
 
     private fun uuid(value: String): String = value.also { require(uuidPattern.matches(it)); UUID.fromString(it) }
     private fun status(value: String): String = value.also { require(statusPattern.matches(it)) }
-    private fun instant(value: String): String = value.also { Instant.parse(it) }
+    private fun instant(value: String): String = value.also { OffsetDateTime.parse(it).toInstant() }
     private fun decimal(value: String): String = value.also {
         require(decimalPattern.matches(it))
         val parsed = BigDecimal(it)
