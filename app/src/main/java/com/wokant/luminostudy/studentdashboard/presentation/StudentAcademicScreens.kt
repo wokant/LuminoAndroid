@@ -164,19 +164,23 @@ fun StudentAttendanceScreen(
     when (state) {
         StudentAttendanceUiState.Idle -> LoadingScreen(R.string.student_attendance_loading, modifier)
         is StudentAttendanceUiState.Loading -> state.previousAttendance?.let { attendance ->
-            AttendanceContent(attendance, state.snapshotStatus, selectedPeriod, { periodId ->
+            val effectivePeriod = selectedPeriod ?: if (state.snapshotStatus.offline) attendance.periods.singleOrNull()?.id else null
+            AttendanceContent(attendance, state.snapshotStatus, effectivePeriod, { periodId ->
                 selectedPeriod = periodId
                 onPeriodSelected(periodId)
             }, modifier, isRefreshing = true)
         } ?: LoadingScreen(R.string.student_attendance_loading, modifier)
-        is StudentAttendanceUiState.Success -> AttendanceContent(state.attendance, state.snapshotStatus, selectedPeriod, { periodId ->
-            selectedPeriod = periodId
-            onPeriodSelected(periodId)
-        }, modifier)
+        is StudentAttendanceUiState.Success -> {
+            val effectivePeriod = selectedPeriod ?: if (state.snapshotStatus.offline) state.attendance.periods.singleOrNull()?.id else null
+            AttendanceContent(state.attendance, state.snapshotStatus, effectivePeriod, { periodId ->
+                selectedPeriod = periodId
+                onPeriodSelected(periodId)
+            }, modifier)
+        }
         is StudentAttendanceUiState.Empty -> AttendanceEmptyContent(
             attendance = state.attendance,
             snapshotStatus = state.snapshotStatus,
-            selectedPeriod = selectedPeriod,
+            selectedPeriod = selectedPeriod ?: if (state.snapshotStatus.offline) state.attendance.periods.singleOrNull()?.id else null,
             onPeriodSelected = { periodId ->
                 selectedPeriod = periodId
                 onPeriodSelected(periodId)
@@ -206,7 +210,7 @@ private fun AttendanceContent(
         }
         if (attendance.periods.isNotEmpty()) {
             item(key = "period-filter") {
-                AttendancePeriodFilter(attendance, selectedPeriod, onPeriodSelected)
+                AttendancePeriodFilter(attendance, selectedPeriod, onPeriodSelected, includeAll = !snapshotStatus.offline)
             }
         }
         if (isRefreshing) {
@@ -257,12 +261,14 @@ private fun AttendanceEmptyContent(
 ) {
     Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OfflineSnapshotStatusLabel(snapshotStatus)
-        if (attendance.periods.isNotEmpty()) AttendancePeriodFilter(attendance, selectedPeriod, onPeriodSelected)
+        if (attendance.periods.isNotEmpty()) AttendancePeriodFilter(
+            attendance, selectedPeriod, onPeriodSelected, includeAll = !snapshotStatus.offline,
+        )
         EmptyScreen(
             title = R.string.nav_attendance,
             message = if (attendance.hasActiveEnrollment) R.string.student_attendance_empty else R.string.student_attendance_no_enrollment,
             modifier = Modifier.weight(1f),
-            showReset = attendance.periods.isNotEmpty() && selectedPeriod != null,
+            showReset = !snapshotStatus.offline && attendance.periods.isNotEmpty() && selectedPeriod != null,
             onReset = { onPeriodSelected(null) }
         )
     }
@@ -272,17 +278,22 @@ private fun AttendanceEmptyContent(
 private fun AttendancePeriodFilter(
     attendance: StudentAttendance,
     selectedPeriod: String?,
-    onPeriodSelected: (String?) -> Unit
+    onPeriodSelected: (String?) -> Unit,
+    includeAll: Boolean = true,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Column {
-        TextButton(onClick = { expanded = true }, modifier = Modifier.testTag("student-attendance-period-filter")) {
+        TextButton(
+            onClick = { if (includeAll || attendance.periods.size > 1) expanded = true },
+            enabled = includeAll || attendance.periods.size > 1,
+            modifier = Modifier.testTag("student-attendance-period-filter"),
+        ) {
             Text(attendance.periods.firstOrNull { it.id == selectedPeriod }?.name ?: stringResource(R.string.student_academic_all_periods))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(
+            if (includeAll) DropdownMenuItem(
                 text = { Text(stringResource(R.string.student_academic_all_periods)) },
-                onClick = { expanded = false; onPeriodSelected(null) }
+                onClick = { expanded = false; onPeriodSelected(null) },
             )
             attendance.periods.forEach { period ->
                 DropdownMenuItem(

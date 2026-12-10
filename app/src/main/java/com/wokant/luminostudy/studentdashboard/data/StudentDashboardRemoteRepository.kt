@@ -15,6 +15,8 @@ import com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem
 import com.wokant.luminostudy.offline.OfflineModule
 import com.wokant.luminostudy.offline.OfflinePartition
 import com.wokant.luminostudy.offline.OfflineSnapshotStore
+import com.wokant.luminostudy.offline.OfflineGrantCoordinator
+import com.wokant.luminostudy.offline.DisabledOfflineGrantCoordinator
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import javax.inject.Inject
@@ -23,8 +25,9 @@ class StudentDashboardRemoteRepository @Inject constructor(
     private val api: StudentDashboardApi,
     private val offlineSnapshotStore: OfflineSnapshotStore?,
     private val offlineContextResolver: OfflineAcademicContextResolver = DisabledOfflineAcademicContextResolver(),
+    private val offlineGrantCoordinator: OfflineGrantCoordinator = DisabledOfflineGrantCoordinator(),
 ) : StudentDashboardRepository {
-    constructor(api: StudentDashboardApi) : this(api, null, DisabledOfflineAcademicContextResolver())
+    constructor(api: StudentDashboardApi) : this(api, null, DisabledOfflineAcademicContextResolver(), DisabledOfflineGrantCoordinator())
     override suspend fun loadGrades(context: StudentDashboardContext, academicPeriodId: String?) =
         loadGradesSnapshot(context, academicPeriodId).map { it.value }
 
@@ -85,28 +88,47 @@ class StudentDashboardRemoteRepository @Inject constructor(
         filters: StudentAttendanceFilters,
     ): Result<AcademicSnapshotResult<com.wokant.luminostudy.studentdashboard.domain.StudentAttendance>> {
         val cacheableFilters = filters.from == null && filters.to == null && filters.subjectId == null && filters.status == null
-        val scope = if (cacheableFilters) {
-            cacheScope(context, OfflineModule.ATTENDANCE, filters.academicPeriodId)
+        val offlineOnly = offlineContextResolver.isOfflineOnly(context)
+        val verifiedContext = offlineContextResolver.currentFor(context)
+        val requestedPeriod = filters.academicPeriodId ?: if (offlineOnly && cacheableFilters) {
+            verifiedContext?.let { offlineSnapshotStore?.uniqueAuthorizedPeriod(it, OfflineModule.ATTENDANCE) }
         } else null
-        if (offlineContextResolver.isOfflineOnly(context)) {
-            return readOfflineAttendance(context, filters, cacheableFilters, scope)
+        val effectiveFilters = filters.copy(academicPeriodId = requestedPeriod)
+        if (offlineOnly) {
+            if (!cacheableFilters || requestedPeriod == null) {
+                return Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
+            }
+            val scope = cacheScope(context, OfflineModule.ATTENDANCE, requestedPeriod)
+            return readOfflineAttendance(context, effectiveFilters, cacheableFilters, scope)
                 ?: Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
         }
+        // Grants bind ATTENDANCE to the exact signed academicPeriodId. Additional API filters
+        // are intentionally not persisted because the current contract does not sign them.
+        val scopeAuthorized = if (cacheableFilters && requestedPeriod != null && verifiedContext != null) {
+            try {
+                offlineGrantCoordinator.authorizeOnlineScope(verifiedContext, OfflineModule.ATTENDANCE, requestedPeriod)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+        } else false
+        val scope = if (scopeAuthorized) cacheScope(context, OfflineModule.ATTENDANCE, requestedPeriod) else null
         return try {
             val response = api.attendance(
                 schoolId = context.schoolId,
                 academicYearId = context.academicYearId,
-                from = filters.from,
-                to = filters.to,
-                academicPeriodId = filters.academicPeriodId,
-                subjectId = filters.subjectId,
-                status = filters.status,
+                from = effectiveFilters.from,
+                to = effectiveFilters.to,
+                academicPeriodId = effectiveFilters.academicPeriodId,
+                subjectId = effectiveFilters.subjectId,
+                status = effectiveFilters.status,
             )
             when {
                 response.isSuccessful -> response.body()?.let { body ->
                     val value = body.toDomain()
-                    if (scope != null && cacheableFilters) {
-                        saveAttendance(scope, body, filters.academicPeriodId, context.academicYearId)
+                    if (scope != null && requestedPeriod != null && cacheableFilters) {
+                        saveAttendance(scope, body, requestedPeriod, context.academicYearId)
                     }
                     Result.success(AcademicSnapshotResult(value, AcademicSnapshotStatus()))
                 } ?: Result.failure(StudentDashboardFailure.InvalidResponse.asException())
@@ -116,7 +138,16 @@ class StudentDashboardRemoteRepository @Inject constructor(
                 }
                 response.code() == 403 -> {
                     try {
-                        scope?.let { offlineSnapshotStore?.invalidateForbidden(it.partition) }
+                        if (verifiedContext != null) {
+                            if (requestedPeriod != null) {
+                                offlineSnapshotStore?.invalidateForbidden(
+                                    OfflinePartition(verifiedContext, OfflineModule.ATTENDANCE, requestedPeriod),
+                                )
+                            } else {
+                                // A denied unscoped request has no exact period partition to retain safely.
+                                offlineSnapshotStore?.invalidateAll()
+                            }
+                        }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {
@@ -126,7 +157,7 @@ class StudentDashboardRemoteRepository @Inject constructor(
                 }
                 response.code() == 400 -> Result.failure(StudentDashboardFailure.InvalidResponse.asException())
                 response.code() == 429 || response.code() in 500..599 ->
-                    readOfflineAttendance(context, filters, cacheableFilters, scope)
+                    readOfflineAttendance(context, effectiveFilters, cacheableFilters, scope)
                         ?: Result.failure(StudentDashboardFailure.RequestFailed.asException())
                 else -> Result.failure(StudentDashboardFailure.RequestFailed.asException())
             }
@@ -135,7 +166,7 @@ class StudentDashboardRemoteRepository @Inject constructor(
         } catch (_: ApiFailure.NotConfigured) {
             Result.failure(StudentDashboardFailure.RequestFailed.asException())
         } catch (_: IOException) {
-            readOfflineAttendance(context, filters, cacheableFilters, scope)
+            readOfflineAttendance(context, effectiveFilters, cacheableFilters, scope)
                 ?: Result.failure(StudentDashboardFailure.NetworkUnavailable.asException())
         } catch (_: Exception) {
             Result.failure(StudentDashboardFailure.RequestFailed.asException())
