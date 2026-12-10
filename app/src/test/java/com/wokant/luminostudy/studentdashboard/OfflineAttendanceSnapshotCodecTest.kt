@@ -16,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class OfflineAttendanceSnapshotCodecTest {
@@ -76,6 +77,31 @@ class OfflineAttendanceSnapshotCodecTest {
         }
     }
 
+    @Test
+    fun acceptsOnlyCivilDateOrUtcMidnightTimestamp() {
+        listOf("2026-03-02", "2026-03-02T00:00:00Z", "2026-03-02T00:00:00+00:00").forEach { value ->
+            val encoded = OfflineAcademicSnapshotCodec.encodeAttendance(
+                fixture().copy(items = listOf(fixture().items.single().copy(attendanceDate = value))),
+                PERIOD_ID,
+                YEAR_ID,
+            )
+            assertEquals("2026-03-02", OfflineAcademicSnapshotCodec.decodeAttendance(encoded, PERIOD_ID).items.single().attendanceDate)
+        }
+        listOf(
+            "2026-03-02T08:00:00Z",
+            "2026-03-02T00:00:00-05:00",
+            "2026-03-02T00:00:00.001Z",
+        ).forEach { value ->
+            assertThrows(Exception::class.java) {
+                OfflineAcademicSnapshotCodec.encodeAttendance(
+                    fixture().copy(items = listOf(fixture().items.single().copy(attendanceDate = value))),
+                    PERIOD_ID,
+                    YEAR_ID,
+                )
+            }
+        }
+    }
+
     private fun fixture() = ApiStudentAttendanceResponseDto(
         enrollment = ApiStudentAcademicContextEnrollmentDto(
             id = ENROLLMENT_ID,
@@ -86,7 +112,7 @@ class OfflineAttendanceSnapshotCodecTest {
         periods = listOf(ApiStudentGradeAcademicPeriodDto(PERIOD_ID, "P1", "2026-01-01", "2026-06-30", false)),
         items = listOf(ApiStudentAttendanceItemDto(
             id = ATTENDANCE_ID,
-            attendanceDate = "2026-03-02T08:00:00Z",
+            attendanceDate = "2026-03-02T00:00:00Z",
             status = "ABSENT",
             note = "PRIVATE_NOTE_CANARY",
             teachingAssignment = ApiStudentAttendanceTeachingAssignmentDto(

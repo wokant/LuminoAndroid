@@ -5,6 +5,8 @@ import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
 import java.text.Normalizer
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -301,7 +303,7 @@ internal object OfflineAcademicSnapshotCodec {
         require(cachedPeriod.startsOn <= cachedPeriod.endsOn)
         val items = response.items.map { item ->
             require(allowedAttendanceStatuses.contains(item.status))
-            val attendanceDate = civilDate(item.attendanceDate.take(10))
+            val attendanceDate = attendanceCivilDate(item.attendanceDate)
             require(attendanceDate in cachedPeriod.startsOn..cachedPeriod.endsOn)
             CachedAttendanceItem(
                 id = uuid(item.id).lowercase(),
@@ -402,6 +404,15 @@ internal object OfflineAcademicSnapshotCodec {
     private fun civilDate(value: String): String = value.also {
         require(Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").matches(it))
         LocalDate.parse(it)
+    }
+
+    private fun attendanceCivilDate(value: String): String {
+        if (Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").matches(value)) {
+            return LocalDate.parse(value).toString()
+        }
+        val timestamp = OffsetDateTime.parse(value)
+        require(timestamp.offset == ZoneOffset.UTC && timestamp.toLocalTime() == java.time.LocalTime.MIDNIGHT)
+        return timestamp.toLocalDate().toString()
     }
 
     private fun decimal(value: String, precision: Int, scale: Int): String = value.also {
