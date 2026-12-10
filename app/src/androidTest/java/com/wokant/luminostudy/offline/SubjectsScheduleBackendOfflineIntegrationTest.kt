@@ -4,8 +4,16 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.util.Base64
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -16,11 +24,13 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wokant.luminostudy.R
+import com.wokant.luminostudy.app.LuminoStudyApp
 import com.wokant.luminostudy.auth.domain.AuthRepository
 import com.wokant.luminostudy.auth.domain.MobileContextStore
 import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
@@ -33,17 +43,33 @@ import com.wokant.luminostudy.auth.presentation.MobileContextUiState
 import com.wokant.luminostudy.auth.presentation.MobileContextViewModel
 import com.wokant.luminostudy.auth.presentation.RolePortalScreen
 import com.wokant.luminostudy.network.ConnectivityRestorationEvents
+import com.wokant.luminostudy.network.ApiFailure
 import com.wokant.luminostudy.studentdashboard.domain.LoadStudentDashboard
+import com.wokant.luminostudy.studentdashboard.data.CachedAcademicYear
+import com.wokant.luminostudy.studentdashboard.data.CachedClassroom
+import com.wokant.luminostudy.studentdashboard.data.CachedSchedule
+import com.wokant.luminostudy.studentdashboard.data.CachedScheduleEntry
+import com.wokant.luminostudy.studentdashboard.data.CachedScheduleSubject
+import com.wokant.luminostudy.studentdashboard.data.CachedSubject
+import com.wokant.luminostudy.studentdashboard.data.CachedSubjects
+import com.wokant.luminostudy.studentdashboard.data.CachedTeachingAssignment
+import com.wokant.luminostudy.studentdashboard.data.GrantBoundOfflineAcademicContextResolver
 import com.wokant.luminostudy.studentdashboard.data.OfflineAcademicContextResolver
 import com.wokant.luminostudy.studentdashboard.data.StudentDashboardRemoteRepository
 import com.wokant.luminostudy.studentdashboard.data.remote.ConfiguredStudentDashboardApi
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardUiState
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
 import com.wokant.luminostudy.studentdashboard.presentation.StudentScheduleUiState
+import com.wokant.luminostudy.studentdashboard.presentation.StudentScheduleScreen
+import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectDetailUiState
+import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectsScreen
 import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectsUiState
+import com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus
+import com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
 import com.wokant.luminostudy.ui.theme.LuminoStudyTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -57,11 +83,13 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.Rule
@@ -84,6 +112,12 @@ import java.security.MessageDigest
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.CopyOnWriteArrayList
@@ -194,7 +228,578 @@ class SubjectsScheduleBackendOfflineIntegrationTest {
     }
 
     @Test
-    fun liveSubjectsAndSchedulePersistEncryptedAndReadAfterRoomReopenWhenTransportFails() = runBlocking {
+    fun coldStartBlocksAcademicUiAndRetryWaitsForFreshAuthorization() = runBlocking<Unit> {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val room = Room.inMemoryDatabaseBuilder(app, OfflinePersistenceDatabase::class.java).build()
+        database = room
+        val keys = MemoryTestKeyProvider()
+        val signer = TestGrantSigner()
+        val jwks = TrustedOfflineJwks("synthetic-test-only", listOf(signer.jwk))
+        val clock = object : OfflineTimeSource {
+            override fun wallClockMillis() = 1_800_000_000_000L
+            override fun elapsedRealtimeMillis() = 1_000_000L
+            override fun bootCount() = 1L
+        }
+        fun id() = UUID.randomUUID().toString()
+        val context = OfflineContext(id(), id(), b64(ByteArray(32) { 1 }), id(), "STUDENT", id(), 1, b64(ByteArray(32) { 2 }))
+        val selected = MobileContext(context.institutionId, MobileRole.STUDENT)
+        val subjects = OfflinePartition(context, OfflineModule.SUBJECTS)
+        fun newStore() = OfflineSnapshotStore(
+            room, keys, clock, OfflineGrantVerifier(OfflineTrustedJwksSource { jwks }), TestOfflineDenialMarker(),
+        )
+        val previous = newStore()
+        previous.acceptAndStoreGrant(signer.issue(context, clock.wallClockMillis() / 1000), context, previous.captureWriteGeneration())
+        previous.activateAfterVerifiedContext(subjects)
+        val title = "Synthetic Persisted Subject"
+        val classroom = CachedClassroom(id(), "Synthetic Classroom", null)
+        val payload = CachedSubjects(listOf(CachedSubject(
+            id(), title, null, id(), classroom, classroom.id, CachedAcademicYear(id(), "2026"),
+        )))
+        previous.save(subjects, Json.encodeToString(payload).encodeToByteArray(), clock.wallClockMillis())
+        val restarted = newStore()
+        val authAvailable = AtomicBoolean(false)
+        val revalidationAvailable = AtomicBoolean(true)
+        val grantRequested = CompletableDeferred<Unit>()
+        val grantReply = CompletableDeferred<Unit>()
+        val user = SessionUser(context.userId, "", "Synthetic", "Student", listOf(
+            SchoolMembership(context.institutionId, "Synthetic School", setOf(MobileRole.STUDENT)),
+        ))
+        val auth = object : AuthRepository {
+            override val session = MutableStateFlow<SessionUser?>(null)
+            override suspend fun restoreSession(): SessionUser {
+                if (!authAvailable.get()) throw ApiFailure.Transport(IOException("Synthetic offline startup"))
+                session.value = user
+                return user
+            }
+            override suspend fun login(email: String, password: String) = error("Use restore Retry")
+            override suspend fun refreshProfile(): SessionUser {
+                if (!revalidationAvailable.get()) throw ApiFailure.Transport(IOException("Synthetic revalidation unavailable"))
+                return requireNotNull(session.value)
+            }
+            override suspend fun logout() = LogoutOutcome.NO_ACTIVE_SESSION
+            override suspend fun logoutAll() = false
+        }
+        val contextStore = object : MobileContextStore {
+            override fun read(userId: String) = selected.takeIf { userId == user.id }
+            override fun write(userId: String, context: MobileContext) = Unit
+            override fun clear() = Unit
+        }
+        val coordinator = object : OfflineGrantCoordinator {
+            override suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: MobileRole): Boolean {
+                assertEquals(user.id, auth.session.value?.id)
+                assertEquals(user.id, userId)
+                assertEquals(selected.schoolId, schoolId)
+                assertEquals(selected.role, role)
+                grantRequested.complete(Unit)
+                grantReply.await()
+                restarted.acceptAndStoreGrant(
+                    signer.issue(context, clock.wallClockMillis() / 1000), context, restarted.captureWriteGeneration(),
+                )
+                return true
+            }
+            override fun clearContext() = Unit
+        }
+        val transport = OkHttpClient.Builder().addInterceptor { throw IOException("Synthetic academic transport") }.build()
+        val api = ConfiguredStudentDashboardApi("https://unit.invalid/api/v1/", Json, Provider { transport })
+        val repo = StudentDashboardRemoteRepository(api, restarted, OfflineAcademicContextResolver { context })
+        val login = LoginViewModel(auth)
+        val connectivity = ConnectivityRestorationEvents().apply { initialize(1, isValidated = true) }
+        val portal = MobileContextViewModel(auth, contextStore, restarted, connectivity, coordinator)
+        val dashboard = StudentDashboardViewModel(LoadStudentDashboard(repo))
+        compose.setContent { LuminoStudyTheme { LuminoStudyApp(login, portal, dashboard) } }
+
+        val block = app.getString(R.string.connection_required_title)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(block).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(block).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.connection_required_message)).assertIsDisplayed()
+        compose.onNodeWithText(title).assertIsNotDisplayed()
+        assertFalse(restarted.activateAuthorizedPartition(subjects))
+        assertNull(restarted.read(subjects))
+
+        authAvailable.set(true)
+        compose.onNodeWithText(app.getString(R.string.retry_connection)).assertIsDisplayed().performClick()
+        compose.waitUntil(5_000) { grantRequested.isCompleted }
+        assertFalse(restarted.activateAuthorizedPartition(subjects))
+        assertNull(restarted.read(subjects))
+        grantReply.complete(Unit)
+
+        val subjectsNav = "portal-nav-${R.string.nav_subjects}"
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(subjectsNav).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(subjectsNav).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(title).assertIsDisplayed()
+        compose.onNodeWithText(block).assertIsNotDisplayed()
+
+        revalidationAvailable.set(false)
+        connectivity.onLost(1)
+        connectivity.onAvailable(2, isValidated = true)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(block).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(title).assertIsNotDisplayed()
+        assertNull(restarted.read(subjects))
+        revalidationAvailable.set(true)
+        compose.onNodeWithText(app.getString(R.string.retry_connection)).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(title).assertIsDisplayed()
+    }
+
+    @Test
+    fun scheduleKeepsTheSelectedDayWhenReconnectRefreshesItsEntries() {
+        val today = LocalDate.now()
+        val selectedDay = today.plusDays(1).dayOfWeek.value
+        val entry = DashboardScheduleItem(
+            selectedDay, "08:00:00", "09:00:00", "Synthetic Schedule", "", "", "Synthetic Room 9A",
+        )
+        val schedule = mutableStateOf<StudentScheduleUiState>(
+            StudentScheduleUiState.Success(listOf(entry), AcademicSnapshotStatus(offline = true)),
+        )
+        var retryCount = 0
+        compose.setContent {
+            LuminoStudyTheme {
+                StudentScheduleScreen(schedule.value, { retryCount++ }, {})
+            }
+        }
+
+        compose.onNodeWithTag("student-schedule-next-day").performClick()
+        compose.onNodeWithText("Synthetic Room 9A", substring = true).assertIsDisplayed()
+
+        compose.runOnIdle { schedule.value = StudentScheduleUiState.Loading }
+        compose.onNodeWithText(ApplicationProvider.getApplicationContext<Context>().getString(R.string.dashboard_loading))
+            .assertIsDisplayed()
+        compose.runOnIdle {
+            schedule.value = StudentScheduleUiState.Success(listOf(entry.copy(room = "Synthetic Room 9B")))
+        }
+
+        compose.onNodeWithText("Synthetic Room 9B", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Synthetic Room 9A", substring = true).assertIsNotDisplayed()
+        assertEquals(0, retryCount)
+    }
+
+    @Test
+    fun subjectsAndScheduleKeepTwoOfflineContextsSeparateAndRenderStoredDates() = runBlocking {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val room = Room.inMemoryDatabaseBuilder(appContext, OfflinePersistenceDatabase::class.java).build()
+        database = room
+        val signer = TestGrantSigner()
+        val jwks = TrustedOfflineJwks("synthetic-test-only", listOf(signer.jwk))
+        val clock = object : OfflineTimeSource {
+            var offset = 0L
+            override fun wallClockMillis() = 1_800_000_000_000L + offset
+            override fun elapsedRealtimeMillis() = 1_000_000L + offset
+            override fun bootCount() = 1L
+        }
+        val store = OfflineSnapshotStore(
+            room, MemoryTestKeyProvider(), clock, OfflineGrantVerifier(OfflineTrustedJwksSource { jwks }),
+            TestOfflineDenialMarker(),
+        )
+        fun id() = UUID.randomUUID().toString()
+        fun fixture() = OfflineContext(id(), id(), b64(ByteArray(32) { 1 }), id(), "STUDENT", id(), 1, b64(ByteArray(32) { 2 }))
+        val first = fixture()
+        val second = fixture()
+        val selectedContexts = listOf(first, second).associate {
+            it.userId to MobileContext(it.institutionId, MobileRole.STUDENT)
+        }
+        val session = MutableStateFlow<SessionUser?>(null)
+        val resolver = GrantBoundOfflineAcademicContextResolver({ session.value }, selectedContexts::get)
+        val unavailableTransport = OkHttpClient.Builder().addInterceptor {
+            throw IOException("Synthetic offline transport")
+        }.build()
+        val api = ConfiguredStudentDashboardApi(
+            "https://unit.invalid/api/v1/", Json { ignoreUnknownKeys = true }, Provider { unavailableTransport },
+        )
+        val repository = StudentDashboardRemoteRepository(api, store, resolver)
+        val viewModel = StudentDashboardViewModel(LoadStudentDashboard(repository))
+        val modules = listOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)
+
+        suspend fun activate(context: OfflineContext) {
+            val signed = signer.issue(context, clock.wallClockMillis() / 1000)
+            store.acceptAndStoreIssuedGrant(
+                signed, jwks, context.userId, context.institutionId, context.role, context.deviceThumbprint,
+                modules.toSet(), store.captureWriteGeneration(),
+            )
+            resolver.activate(context.userId, context.institutionId, MobileRole.STUDENT, context)
+        }
+
+        fun select(context: OfflineContext) {
+            session.value = SessionUser(
+                id = context.userId, email = "synthetic@offline.test", firstName = "Synthetic", lastName = "Student",
+                memberships = listOf(SchoolMembership(context.institutionId, "Synthetic School", setOf(MobileRole.STUDENT))),
+                offlineOnly = true,
+            )
+        }
+
+        suspend fun save(context: OfflineContext, canary: String, updated: Long) {
+            val classroom = CachedClassroom(id(), "Synthetic Classroom", null)
+            val subjects = CachedSubjects(listOf(CachedSubject(
+                id(), "$canary Subjects", null, id(), classroom, classroom.id, CachedAcademicYear(id(), "2026"),
+            )))
+            val schedule = CachedSchedule(listOf(CachedScheduleEntry(
+                id(), LocalDate.now().dayOfWeek.value, "08:00:00", "09:00:00", null,
+                CachedTeachingAssignment(id(), CachedScheduleSubject(id(), "$canary Schedule")),
+            )))
+            for ((module, payload) in modules.zip(listOf(Json.encodeToString(subjects), Json.encodeToString(schedule)))) {
+                val partition = OfflinePartition(context, module)
+                store.activateAfterVerifiedContext(partition)
+                store.save(partition, payload.encodeToByteArray(), updated)
+            }
+        }
+
+        fun load(context: OfflineContext) = compose.runOnIdle {
+            val selected = selectedContexts.getValue(context.userId)
+            viewModel.loadSubjects(selected)
+            viewModel.loadSchedule(selected)
+        }
+
+        fun assertNoCanaries(canary: String) {
+            compose.onNodeWithText("$canary Subjects").assertIsNotDisplayed()
+            compose.onNodeWithText("$canary Schedule").assertIsNotDisplayed()
+        }
+
+        fun assertVisibleCache(canary: String, updated: Long, stale: Boolean) {
+            compose.onNodeWithText("$canary Subjects").assertIsDisplayed()
+            compose.onNodeWithText("$canary Schedule").assertIsDisplayed()
+            val timestamp = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withLocale(Locale.getDefault())
+                .withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(updated))
+            val label = appContext.getString(
+                if (stale) R.string.offline_data_stale_updated else R.string.offline_data_updated,
+                timestamp,
+            )
+            val indicators = compose.onAllNodesWithText(label).assertCountEquals(2)
+            indicators[0].assertIsDisplayed()
+            indicators[1].assertIsDisplayed()
+        }
+
+        fun captureState(state: String) {
+            val viewport = compose.onNodeWithTag("p04-p05-viewport").assertIsDisplayed()
+            val image = viewport.captureToImage().asAndroidBitmap()
+            val evidence = File(appContext.cacheDir, "ls0505-p04-p05-$state.png")
+            check(evidence.createNewFile()) { "Evidence file already exists" }
+            evidence.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        }
+
+        select(first)
+        activate(first)
+        val firstUpdated = clock.wallClockMillis()
+        save(first, "Synthetic A", firstUpdated)
+        clock.offset = 24 * 60 * 60 * 1000L
+        // The original grant expires before the 24 h snapshot freshness threshold.
+        activate(first)
+        compose.setContent {
+            val subjects by viewModel.subjectsState.collectAsState()
+            val schedule by viewModel.scheduleState.collectAsState()
+            LuminoStudyTheme {
+                Column(Modifier.testTag("p04-p05-viewport")) {
+                    StudentSubjectsScreen(subjects, StudentSubjectDetailUiState.Idle, {}, {}, {}, {}, Modifier.height(350.dp))
+                    StudentScheduleScreen(schedule, {}, {}, Modifier.height(350.dp))
+                }
+            }
+        }
+        load(first)
+        compose.waitUntil(10_000) {
+            viewModel.subjectsState.value is StudentSubjectsUiState.Success &&
+                viewModel.scheduleState.value is StudentScheduleUiState.Success
+        }
+        assertVisibleCache("Synthetic A", firstUpdated, stale = true)
+        assertNoCanaries("Synthetic B")
+        captureState("A-stale")
+
+        select(second)
+        load(second)
+        compose.waitUntil(10_000) {
+            viewModel.subjectsState.value is StudentSubjectsUiState.NetworkUnavailable &&
+                viewModel.scheduleState.value is StudentScheduleUiState.NetworkUnavailable
+        }
+        assertNoCanaries("Synthetic A")
+        assertNoCanaries("Synthetic B")
+        compose.onNodeWithTag("offline-snapshot-status").assertIsNotDisplayed()
+        compose.onAllNodesWithTag("offline-snapshot-status").assertCountEquals(0)
+        captureState("B-denied")
+
+        activate(second)
+        val secondUpdated = clock.wallClockMillis()
+        save(second, "Synthetic B", secondUpdated)
+        load(second)
+        compose.waitUntil(10_000) {
+            viewModel.subjectsState.value is StudentSubjectsUiState.Success &&
+                viewModel.scheduleState.value is StudentScheduleUiState.Success
+        }
+        assertVisibleCache("Synthetic B", secondUpdated, stale = false)
+        assertNoCanaries("Synthetic A")
+        captureState("B-fresh")
+        assertTrue(repository.loadSubjectsSnapshot(StudentDashboardContext(first.institutionId)).isFailure)
+        assertTrue(repository.loadScheduleSnapshot(StudentDashboardContext(first.institutionId)).isFailure)
+        assertEquals(4, room.envelopes().all().size)
+    }
+
+    @Test
+    fun losingNetworkReplacesOnlineResultsWithOnlyAuthorizedSnapshotsUntilExpiry() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val room = Room.inMemoryDatabaseBuilder(app, OfflinePersistenceDatabase::class.java).build()
+        database = room
+        val fixture = NetworkLossFixture()
+        val signer = TestGrantSigner()
+        val jwks = TrustedOfflineJwks("synthetic-network-loss", listOf(signer.jwk))
+        val clock = object : OfflineTimeSource {
+            @Volatile var elapsed = 1_000_000L
+            override fun wallClockMillis() = 1_800_000_000_000L
+            override fun elapsedRealtimeMillis() = elapsed
+            override fun bootCount() = 1L
+        }
+        val store = OfflineSnapshotStore(
+            room, MemoryTestKeyProvider(), clock, OfflineGrantVerifier(OfflineTrustedJwksSource { jwks }),
+            TestOfflineDenialMarker(),
+        )
+        val grant = store.acceptAndStoreGrant(
+            signer.issue(fixture.context, clock.wallClockMillis() / 1000), fixture.context, store.captureWriteGeneration(),
+        )
+        val connectivity = ConnectivityRestorationEvents().apply { initialize(1, isValidated = true) }
+        val repo = StudentDashboardRemoteRepository(fixture.api, store, OfflineAcademicContextResolver { fixture.context })
+        val viewModel = StudentDashboardViewModel(LoadStudentDashboard(repo), connectivity)
+        compose.setContent {
+            val subjects by viewModel.subjectsState.collectAsState()
+            val schedule by viewModel.scheduleState.collectAsState()
+            LuminoStudyTheme {
+                Column {
+                    StudentSubjectsScreen(subjects, StudentSubjectDetailUiState.Idle, {}, {}, {}, {}, Modifier.height(350.dp))
+                    StudentScheduleScreen(schedule, {}, {}, Modifier.height(350.dp))
+                }
+            }
+        }
+        compose.runOnIdle {
+            viewModel.loadSubjects(fixture.selected)
+            viewModel.loadSchedule(fixture.selected)
+        }
+        compose.waitUntil(5_000) {
+            (viewModel.subjectsState.value as? StudentSubjectsUiState.Success)?.snapshotStatus?.offline == false &&
+                (viewModel.scheduleState.value as? StudentScheduleUiState.Success)?.snapshotStatus?.offline == false
+        }
+        compose.onNodeWithText(fixture.subjectName).assertIsDisplayed()
+        compose.onNodeWithText(fixture.scheduleName).assertIsDisplayed()
+        compose.onAllNodesWithText(fixture.teacherName, substring = true).assertCountEquals(2)
+        assertEquals(2, fixture.requests.size)
+        assertEquals(2, room.envelopes().all().size)
+
+        compose.runOnIdle {
+            clock.elapsed = grant.verified.anchor.expiresElapsedRealtimeMillis - 2_500
+            connectivity.onLost(1)
+        }
+        compose.waitUntil(5_000) {
+            (viewModel.subjectsState.value as? StudentSubjectsUiState.Success)?.snapshotStatus?.offline == true &&
+                (viewModel.scheduleState.value as? StudentScheduleUiState.Success)?.snapshotStatus?.offline == true
+        }
+        compose.onNodeWithText(fixture.subjectName).assertIsDisplayed()
+        compose.onNodeWithText(fixture.scheduleName).assertIsDisplayed()
+        compose.onAllNodesWithText(fixture.teacherName, substring = true).assertCountEquals(0)
+        assertEquals("The network-loss path must not call the HTTP client", 2, fixture.requests.size)
+
+        clock.elapsed = grant.verified.anchor.expiresElapsedRealtimeMillis
+        compose.waitUntil(5_000) {
+            viewModel.subjectsState.value == StudentSubjectsUiState.NetworkUnavailable &&
+                viewModel.scheduleState.value == StudentScheduleUiState.NetworkUnavailable
+        }
+        compose.onNodeWithText(fixture.subjectName).assertIsNotDisplayed()
+        compose.onNodeWithText(fixture.scheduleName).assertIsNotDisplayed()
+        compose.onAllNodesWithText(app.getString(R.string.connection_required_title)).assertCountEquals(2)
+        assertEquals(2, fixture.requests.size)
+    }
+
+    @Test
+    fun losingNetworkWithoutGrantClearsOnlineContentUntilPortalRevalidates() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val fixture = NetworkLossFixture()
+        val connectivity = ConnectivityRestorationEvents().apply { initialize(1, isValidated = true) }
+        val startedRefresh = CompletableDeferred<Unit>()
+        val finishRefresh = CompletableDeferred<Unit>()
+        val user = SessionUser(fixture.context.userId, "", "Synthetic", "Student", listOf(
+            SchoolMembership(fixture.context.institutionId, "Synthetic School", setOf(MobileRole.STUDENT)),
+        ))
+        val auth = object : AuthRepository {
+            override val session = MutableStateFlow<SessionUser?>(null)
+            override suspend fun restoreSession() = user.also { session.value = it }
+            override suspend fun login(email: String, password: String) = error("Not required")
+            override suspend fun refreshProfile(): SessionUser {
+                startedRefresh.complete(Unit)
+                finishRefresh.await()
+                return user
+            }
+            override suspend fun logout() = LogoutOutcome.NO_ACTIVE_SESSION
+            override suspend fun logoutAll() = false
+        }
+        val contextStore = object : MobileContextStore {
+            override fun read(userId: String) = fixture.selected.takeIf { userId == user.id }
+            override fun write(userId: String, context: MobileContext) = Unit
+            override fun clear() = Unit
+        }
+        // Stand-in for a device without any offline grant. The previous KeyStore focal covers hardware rejection itself.
+        val viewModel = StudentDashboardViewModel(LoadStudentDashboard(StudentDashboardRemoteRepository(fixture.api)), connectivity)
+        val login = LoginViewModel(auth, connectivity)
+        val portal = MobileContextViewModel(auth, contextStore, connectivityRestorationEvents = connectivity)
+        compose.setContent { LuminoStudyTheme { LuminoStudyApp(login, portal, viewModel) } }
+        val subjectsNav = "portal-nav-${R.string.nav_subjects}"
+        val scheduleNav = "portal-nav-${R.string.nav_schedule}"
+        val connectionRequired = app.getString(R.string.connection_required_title)
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(subjectsNav).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { viewModel.state.value is StudentDashboardUiState.Success }
+        compose.onNodeWithTag(scheduleNav).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(fixture.scheduleName).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(fixture.scheduleName).assertIsDisplayed()
+        compose.onNodeWithTag(subjectsNav).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(fixture.subjectName).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(fixture.subjectName).assertIsDisplayed()
+        val beforeLoss = fixture.requests.toList()
+
+        compose.runOnIdle { connectivity.onLost(1) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(connectionRequired).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(connectionRequired).assertIsDisplayed()
+        compose.onNodeWithText(fixture.subjectName).assertIsNotDisplayed()
+        assertEquals(StudentDashboardUiState.NetworkUnavailable, viewModel.state.value)
+        assertEquals(beforeLoss, fixture.requests.toList())
+        compose.onNodeWithTag(scheduleNav).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(connectionRequired).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(connectionRequired).assertIsDisplayed()
+        compose.onNodeWithText(fixture.scheduleName).assertIsNotDisplayed()
+        assertEquals(beforeLoss, fixture.requests.toList())
+
+        compose.runOnIdle { connectivity.onAvailable(2, isValidated = true) }
+        compose.waitUntil(5_000) { startedRefresh.isCompleted }
+        compose.onNodeWithText(connectionRequired).assertIsDisplayed()
+        compose.onNodeWithText(fixture.scheduleName).assertIsNotDisplayed()
+        assertEquals(beforeLoss, fixture.requests.toList())
+        finishRefresh.complete(Unit)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(fixture.scheduleName).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(fixture.scheduleName).assertIsDisplayed()
+        assertEquals(beforeLoss + "schedule", fixture.requests.toList())
+    }
+
+    private class NetworkLossFixture {
+        private fun id() = UUID.randomUUID().toString()
+        val context = OfflineContext(id(), id(), b64(ByteArray(32) { 1 }), id(), "STUDENT", id(), 1, b64(ByteArray(32) { 2 }))
+        val selected = MobileContext(context.institutionId, MobileRole.STUDENT)
+        val subjectName = "Synthetic network subject"
+        val scheduleName = "Synthetic network schedule"
+        val teacherName = "Online Teacher"
+        val requests = CopyOnWriteArrayList<String>()
+        private val classroom = """{"id":"${id()}","name":"Synthetic classroom","gradeLevel":null,"teachingAssignments":[]}"""
+        private val year = """{"id":"${id()}","name":"2026","startsOn":"2026-01-01","endsOn":"2026-12-31","isCurrent":true}"""
+        private val teacher = """{"firstName":"Online","lastName":"Teacher"}"""
+        private val responses = mapOf(
+            "subjects" to """[{"id":"${id()}","name":"$subjectName","code":null,"assignmentId":"${id()}","classroom":$classroom,"classroomId":"${id()}","teacher":$teacher,"academicYear":$year}]""",
+            "schedule" to """[{"id":"${id()}","dayOfWeek":${LocalDate.now().dayOfWeek.value},"startsAt":"1970-01-01T08:00:00.000Z","endsAt":"1970-01-01T09:00:00.000Z","room":"Synthetic room","classroom":$classroom,"teachingAssignment":{"id":"${id()}","subject":{"id":"${id()}","name":"$scheduleName"},"teacher":{"user":$teacher}}}]""",
+            "dashboard" to """{"student":{"firstName":"Synthetic","lastName":"Student","isActive":true,"school":{"name":"Synthetic School"}},"enrollments":[{"id":"${id()}","academicYear":$year,"classroom":$classroom}],"subjects":[],"schedule":[],"tasks":[],"events":[],"grades":[],"summary":[]}""",
+        )
+        private val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.pathSegments.last()
+            requests += path
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(responses.getValue(path).toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val api = ConfiguredStudentDashboardApi("https://unit.invalid/api/v1/", Json { ignoreUnknownKeys = true }, Provider { transport })
+    }
+
+    @Test
+    fun displayedSnapshotsDisappearAtGrantExpiryAndWhenReturningAfterRetention() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val room = Room.inMemoryDatabaseBuilder(app, OfflinePersistenceDatabase::class.java).build()
+        database = room
+        val signer = TestGrantSigner()
+        val jwks = TrustedOfflineJwks("synthetic-expiry", listOf(signer.jwk))
+        val clock = object : OfflineTimeSource {
+            @Volatile var offset = 0L
+            override fun wallClockMillis() = 1_800_000_000_000L + offset
+            override fun elapsedRealtimeMillis() = 1_000_000L + offset
+            override fun bootCount() = 1L
+        }
+        val store = OfflineSnapshotStore(
+            room, MemoryTestKeyProvider(), clock, OfflineGrantVerifier(OfflineTrustedJwksSource { jwks }),
+            TestOfflineDenialMarker(),
+        )
+        fun id() = UUID.randomUUID().toString()
+        val context = OfflineContext(id(), id(), b64(ByteArray(32) { 1 }), id(), "STUDENT", id(), 1, b64(ByteArray(32) { 2 }))
+        val selected = MobileContext(context.institutionId, MobileRole.STUDENT)
+        val subjectsPartition = OfflinePartition(context, OfflineModule.SUBJECTS)
+        val schedulePartition = OfflinePartition(context, OfflineModule.SCHEDULE)
+        val subjectName = "Synthetic expiring subject"
+        val scheduleName = "Synthetic expiring schedule"
+        val classroom = CachedClassroom(id(), "Synthetic Classroom", null)
+        val subjects = CachedSubjects(listOf(CachedSubject(
+            id(), subjectName, null, id(), classroom, classroom.id, CachedAcademicYear(id(), "2026"),
+        )))
+        val schedule = CachedSchedule(listOf(CachedScheduleEntry(
+            id(), LocalDate.now().dayOfWeek.value, "08:00:00", "09:00:00", null,
+            CachedTeachingAssignment(id(), CachedScheduleSubject(id(), scheduleName)),
+        )))
+        suspend fun authorize() {
+            val grant = signer.issue(context, clock.wallClockMillis() / 1000)
+            store.acceptAndStoreGrant(grant, context, store.captureWriteGeneration())
+            store.activateAfterVerifiedContext(subjectsPartition)
+        }
+        authorize()
+        store.save(subjectsPartition, Json.encodeToString(subjects).encodeToByteArray(), clock.wallClockMillis())
+        store.save(schedulePartition, Json.encodeToString(schedule).encodeToByteArray(), clock.wallClockMillis())
+        val transport = OkHttpClient.Builder().addInterceptor { throw IOException("Synthetic offline transport") }.build()
+        val api = ConfiguredStudentDashboardApi("https://unit.invalid/api/v1/", Json, Provider { transport })
+        val repo = StudentDashboardRemoteRepository(api, store, OfflineAcademicContextResolver { context })
+        val viewModel = StudentDashboardViewModel(LoadStudentDashboard(repo))
+        compose.setContent {
+            val subjectState by viewModel.subjectsState.collectAsState()
+            val scheduleState by viewModel.scheduleState.collectAsState()
+            LuminoStudyTheme {
+                Column {
+                    StudentSubjectsScreen(subjectState, StudentSubjectDetailUiState.Idle, {}, {}, {}, {}, Modifier.height(350.dp))
+                    StudentScheduleScreen(scheduleState, {}, {}, Modifier.height(350.dp))
+                }
+            }
+        }
+
+        fun showSnapshots() {
+            compose.runOnIdle {
+                viewModel.loadSubjects(selected)
+                viewModel.loadSchedule(selected)
+            }
+            compose.waitUntil(5_000) {
+                viewModel.subjectsState.value is StudentSubjectsUiState.Success &&
+                    viewModel.scheduleState.value is StudentScheduleUiState.Success
+            }
+            compose.onNodeWithText(subjectName).assertIsDisplayed()
+            compose.onNodeWithText(scheduleName).assertIsDisplayed()
+        }
+
+        suspend fun assertSnapshotsHidden() {
+            compose.waitUntil(5_000) {
+                viewModel.subjectsState.value == StudentSubjectsUiState.NetworkUnavailable &&
+                    viewModel.scheduleState.value == StudentScheduleUiState.NetworkUnavailable
+            }
+            compose.onNodeWithText(subjectName).assertIsNotDisplayed()
+            compose.onNodeWithText(scheduleName).assertIsNotDisplayed()
+            compose.onAllNodesWithText(app.getString(R.string.connection_required_title)).assertCountEquals(2)
+            assertNull(store.read(subjectsPartition))
+            assertNull(store.read(schedulePartition))
+        }
+
+        // Only the app timer can hide the already visible canaries at the signed grant boundary.
+        val grantLimit = 8 * 60 * 60 * 1_000L
+        clock.offset = grantLimit - 2_000
+        showSnapshots()
+        clock.offset = grantLimit
+        assertSnapshotsHidden()
+        assertEquals(2, room.envelopes().all().size)
+
+        // A fresh grant can still read the retained snapshots before the seven-day limit.
+        val retentionLimit = 7 * 24 * 60 * 60 * 1_000L
+        clock.offset = retentionLimit - 60_000
+        authorize()
+        showSnapshots()
+        // The Activity resume check uses elapsed time even when the timer has not fired yet.
+        compose.runOnIdle {
+            clock.offset = retentionLimit
+            viewModel.recheckOfflineSnapshotAccess()
+        }
+        assertSnapshotsHidden()
+        assertEquals(0, room.envelopes().all().size)
+    }
+
+    @Test
+    fun liveSubjectsAndSchedulePersistEncryptedAndReadAfterRoomReopenWhenTransportFails() = runBlocking<Unit> {
         currentPhase = "join_api_path_assertion_one"
         assertEquals(
             "https://unit.invalid/api/v1/auth/mobile/login",
@@ -353,12 +958,14 @@ class SubjectsScheduleBackendOfflineIntegrationTest {
         val schedulePartition = OfflinePartition(context, OfflineModule.SCHEDULE)
         val now = System.currentTimeMillis() / 1000L
         mark(LiveSubjectsSchedulePhase.BEFORE_GRANT_ACCEPTANCE)
+        val generation = store.captureWriteGeneration()
         store.acceptAndStoreGrant(
             signer.issue(context, now),
             context,
+            generation,
         )
-        assertTrue(store.activateFromStoredGrant(subjectsPartition))
-        assertTrue(store.activateFromStoredGrant(schedulePartition))
+        assertTrue(store.activateAuthorizedPartition(subjectsPartition))
+        assertTrue(store.activateAuthorizedPartition(schedulePartition))
         mark(LiveSubjectsSchedulePhase.AFTER_GRANT_ACCEPTANCE)
 
         val online = java.util.concurrent.atomic.AtomicBoolean(true)
@@ -430,6 +1037,18 @@ class SubjectsScheduleBackendOfflineIntegrationTest {
         database = reopened.first
         store = reopened.second
         mark(LiveSubjectsSchedulePhase.AFTER_ROOM_REOPEN)
+        for (module in listOf(OfflineModule.SUBJECTS, OfflineModule.SCHEDULE)) {
+            assertFalse(store.activateAuthorizedPartition(OfflinePartition(context, module)))
+        }
+        suspend fun acceptSyntheticGrant(): Boolean {
+            store.acceptAndStoreGrant(
+                signer.issue(context, timeSource.wallClockMillis() / 1000),
+                context,
+                store.captureWriteGeneration(),
+            )
+            return true
+        }
+        acceptSyntheticGrant()
         online.set(false)
         repository = StudentDashboardRemoteRepository(api, store, resolver)
         mark(LiveSubjectsSchedulePhase.BEFORE_SUBJECTS_OFFLINE_READ)
@@ -493,7 +1112,17 @@ class SubjectsScheduleBackendOfflineIntegrationTest {
             override fun write(userId: String, context: MobileContext) { saved = context }
             override fun clear() { saved = null }
         }
-        val contextViewModel = MobileContextViewModel(sessionRepository, contextStore, store, reconnectEvents)
+        val grantCoordinator = object : OfflineGrantCoordinator {
+            override suspend fun authorizeOnlineContext(userId: String, schoolId: String, role: MobileRole): Boolean {
+                assertEquals(context.userId, userId)
+                assertEquals(context.institutionId, schoolId)
+                assertEquals(MobileRole.STUDENT, role)
+                return online.get() && acceptSyntheticGrant()
+            }
+
+            override fun clearContext() = Unit
+        }
+        val contextViewModel = MobileContextViewModel(sessionRepository, contextStore, store, reconnectEvents, grantCoordinator)
         val dashboardViewModel = StudentDashboardViewModel(LoadStudentDashboard(repository))
         compose.setContent {
             val contextState by contextViewModel.state.collectAsState()
@@ -610,7 +1239,7 @@ class SubjectsScheduleBackendOfflineIntegrationTest {
             ?: "ls-sp02-05-${InstrumentationRegistry.getArguments().getString("runId")}.db"
         val db = Room.databaseBuilder(appContext, OfflinePersistenceDatabase::class.java, name)
             .allowMainThreadQueries().build()
-        return db to OfflineSnapshotStore(db, keys, time, OfflineGrantVerifier(source))
+        return db to OfflineSnapshotStore(db, keys, time, OfflineGrantVerifier(source), TestOfflineDenialMarker())
     }
 
     private fun fetchBridgeContext(base: String): JSONObject {
@@ -982,6 +1611,7 @@ class SubjectsScheduleBackendOfflineIntegrationTest {
             return b64(mac.doFinal(canonicalPartition))
         }
         override fun deleteRecordKey(alias: String) { keys.remove(alias) }
+        override fun deleteAllRecordKeys() { keys.clear() }
         override fun deleteAllOfflineKeys() { keys.clear() }
     }
 

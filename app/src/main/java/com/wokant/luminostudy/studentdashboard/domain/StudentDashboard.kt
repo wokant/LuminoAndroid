@@ -1,5 +1,7 @@
 package com.wokant.luminostudy.studentdashboard.domain
 
+import com.wokant.luminostudy.offline.OfflineSnapshotDisplayAuthorization
+
 data class StudentDashboard(
     val studentName: String,
     val enrollments: List<DashboardEnrollment>,
@@ -117,6 +119,7 @@ data class AcademicSnapshotStatus(
     val offline: Boolean = false,
     val stale: Boolean = false,
     val lastUpdatedEpochMillis: Long? = null,
+    internal val displayAuthorization: OfflineSnapshotDisplayAuthorization? = null,
 )
 
 data class AcademicSnapshotResult<T>(val value: T, val status: AcademicSnapshotStatus)
@@ -128,15 +131,18 @@ interface StudentDashboardRepository {
     suspend fun loadSubjects(context: StudentDashboardContext): Result<List<DashboardSubject>> = load(context).map { it.subjects }
     suspend fun loadSubjectsSnapshot(context: StudentDashboardContext): Result<AcademicSnapshotResult<List<DashboardSubject>>> =
         loadSubjects(context).map { AcademicSnapshotResult(it, AcademicSnapshotStatus()) }
+    suspend fun readStoredSubjects(context: StudentDashboardContext): AcademicSnapshotResult<List<DashboardSubject>>? = null
     suspend fun loadSubjectDetail(context: StudentDashboardContext, assignmentId: String): Result<StudentSubjectDetail> =
         Result.failure(UnsupportedOperationException("Student subject detail is unavailable"))
     suspend fun loadSchedule(context: StudentDashboardContext): Result<List<DashboardScheduleItem>> = load(context).map { it.schedule }
     suspend fun loadScheduleSnapshot(context: StudentDashboardContext): Result<AcademicSnapshotResult<List<DashboardScheduleItem>>> =
         loadSchedule(context).map { AcademicSnapshotResult(it, AcademicSnapshotStatus()) }
+    suspend fun readStoredSchedule(context: StudentDashboardContext): AcademicSnapshotResult<List<DashboardScheduleItem>>? = null
     suspend fun loadGrades(context: StudentDashboardContext, academicPeriodId: String? = null): Result<StudentGrades> =
         Result.failure(UnsupportedOperationException("Student grades are unavailable"))
     suspend fun loadGradesSnapshot(context: StudentDashboardContext, academicPeriodId: String?): Result<AcademicSnapshotResult<StudentGrades>> =
         loadGrades(context, academicPeriodId).map { AcademicSnapshotResult(it, AcademicSnapshotStatus()) }
+    suspend fun readStoredGrades(context: StudentDashboardContext, academicPeriodId: String): AcademicSnapshotResult<StudentGrades>? = null
     suspend fun loadAttendance(context: StudentDashboardContext, filters: StudentAttendanceFilters = StudentAttendanceFilters()): Result<StudentAttendance> =
         Result.failure(UnsupportedOperationException("Student attendance is unavailable"))
     suspend fun loadAttendanceSnapshot(
@@ -144,6 +150,10 @@ interface StudentDashboardRepository {
         filters: StudentAttendanceFilters = StudentAttendanceFilters(),
     ): Result<AcademicSnapshotResult<StudentAttendance>> =
         loadAttendance(context, filters).map { AcademicSnapshotResult(it, AcademicSnapshotStatus()) }
+    suspend fun readStoredAttendance(
+        context: StudentDashboardContext,
+        filters: StudentAttendanceFilters = StudentAttendanceFilters(),
+    ): AcademicSnapshotResult<StudentAttendance>? = null
 }
 
 class LoadStudentDashboard(private val repository: StudentDashboardRepository) {
@@ -151,13 +161,19 @@ class LoadStudentDashboard(private val repository: StudentDashboardRepository) {
     suspend fun loadSnapshot(context: StudentDashboardContext) = repository.loadSnapshot(context)
     suspend fun loadSubjects(context: StudentDashboardContext) = repository.loadSubjects(context)
     suspend fun loadSubjectsSnapshot(context: StudentDashboardContext) = repository.loadSubjectsSnapshot(context)
+    suspend fun readStoredSubjects(context: StudentDashboardContext) = repository.readStoredSubjects(context)
     suspend fun loadSubjectDetail(context: StudentDashboardContext, assignmentId: String) = repository.loadSubjectDetail(context, assignmentId)
     suspend fun loadSchedule(context: StudentDashboardContext) = repository.loadSchedule(context)
     suspend fun loadScheduleSnapshot(context: StudentDashboardContext) = repository.loadScheduleSnapshot(context)
+    suspend fun readStoredSchedule(context: StudentDashboardContext) = repository.readStoredSchedule(context)
     suspend fun loadGrades(context: StudentDashboardContext, academicPeriodId: String? = null) = repository.loadGrades(context, academicPeriodId)
     suspend fun loadGradesSnapshot(context: StudentDashboardContext, academicPeriodId: String?) =
         repository.loadGradesSnapshot(context, academicPeriodId)
+    suspend fun readStoredGrades(context: StudentDashboardContext, academicPeriodId: String) =
+        repository.readStoredGrades(context, academicPeriodId)
     suspend fun loadAttendance(context: StudentDashboardContext, filters: StudentAttendanceFilters = StudentAttendanceFilters()) = repository.loadAttendance(context, filters)
     suspend fun loadAttendanceSnapshot(context: StudentDashboardContext, filters: StudentAttendanceFilters = StudentAttendanceFilters()) =
         repository.loadAttendanceSnapshot(context, filters)
+    suspend fun readStoredAttendance(context: StudentDashboardContext, filters: StudentAttendanceFilters = StudentAttendanceFilters()) =
+        repository.readStoredAttendance(context, filters)
 }

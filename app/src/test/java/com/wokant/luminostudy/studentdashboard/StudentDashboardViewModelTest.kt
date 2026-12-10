@@ -14,6 +14,8 @@ import com.wokant.luminostudy.studentdashboard.data.StudentDashboardException
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceSummary
 import com.wokant.luminostudy.studentdashboard.domain.StudentGradeItem
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters
+import com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotResult
+import com.wokant.luminostudy.network.ConnectivityRestorationEvents
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardUiState
 import com.wokant.luminostudy.studentdashboard.presentation.StudentGradesUiState
 import com.wokant.luminostudy.studentdashboard.presentation.StudentAttendanceUiState
@@ -138,6 +140,53 @@ class StudentDashboardViewModelTest {
         viewModel.loadAttendance(MobileContext("school-synthetic", MobileRole.GUARDIAN))
         assertEquals(StudentGradesUiState.Idle, viewModel.gradesState.value)
         assertEquals(StudentAttendanceUiState.Idle, viewModel.attendanceState.value)
+    }
+
+    @Test
+    fun attendanceReconnectRefreshRequiresTheSameVerifiedContextAndKeepsFilters() = runTest(dispatcher) {
+        val requestedFilters = mutableListOf<StudentAttendanceFilters>()
+        val repository = object : StudentDashboardRepository {
+            override suspend fun load(context: StudentDashboardContext): Result<StudentDashboard> = Result.success(dashboardWithEnrollment)
+            override suspend fun loadAttendanceSnapshot(
+                context: StudentDashboardContext,
+                filters: StudentAttendanceFilters,
+            ): Result<AcademicSnapshotResult<StudentAttendance>> {
+                requestedFilters += filters
+                return Result.success(AcademicSnapshotResult(
+                    StudentAttendance(
+                        hasActiveEnrollment = true,
+                        academicYearName = "Synthetic 2026",
+                        periods = emptyList(),
+                        items = emptyList(),
+                        summary = StudentAttendanceSummary(0.0, 0.0, 0.0, 0.0, 0.0, null),
+                    ),
+                    com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus(),
+                ))
+            }
+        }
+        val connectivity = ConnectivityRestorationEvents().apply { initialize(currentNetworkKey = 1, isValidated = true) }
+        val viewModel = StudentDashboardViewModel(LoadStudentDashboard(repository), connectivity)
+        val studentContext = MobileContext("school-synthetic", MobileRole.STUDENT)
+        val selectedFilters = StudentAttendanceFilters(
+            from = "2026-01-01",
+            to = "2026-01-31",
+            academicPeriodId = "period-synthetic-2",
+            subjectId = "subject-synthetic-4",
+            status = "PRESENT",
+        )
+
+        viewModel.loadAttendance(studentContext, selectedFilters)
+        advanceUntilIdle()
+        assertEquals(listOf(selectedFilters), requestedFilters)
+
+        viewModel.refreshActiveAttendance(MobileContext("other-school", MobileRole.STUDENT))
+        advanceUntilIdle()
+        assertEquals("A changed institution must not refresh the previous context", 1, requestedFilters.size)
+
+        viewModel.refreshActiveAttendance(studentContext)
+        advanceUntilIdle()
+        assertEquals("The verified active context can refresh its selected query", 2, requestedFilters.size)
+        assertEquals(selectedFilters, requestedFilters.last())
     }
 
     @Test

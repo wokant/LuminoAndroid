@@ -28,6 +28,8 @@ interface OfflineCryptoKeyProvider {
     fun decryptRecord(alias: String, nonce: ByteArray, cipherText: ByteArray, aad: ByteArray): ByteArray
     fun opaquePartitionTag(canonicalPartition: ByteArray): String
     fun deleteRecordKey(alias: String)
+    /** Destroys all snapshot and grant encryption keys without touching the device identity. */
+    fun deleteAllRecordKeys()
     fun deleteAllOfflineKeys()
 }
 
@@ -110,16 +112,23 @@ class AndroidOfflineKeyStore : OfflineCryptoKeyProvider {
         if (alias.startsWith(DATA_KEY_PREFIX)) deleteAlias(alias)
     }
 
+    @Synchronized
+    override fun deleteAllRecordKeys() = deleteOfflineAliases(includeIdentityKeys = false)
+
     /** Invalidates access first; callers close the cache gate before invoking this method. */
     @Synchronized
-    override fun deleteAllOfflineKeys() {
+    override fun deleteAllOfflineKeys() = deleteOfflineAliases(includeIdentityKeys = true)
+
+    private fun deleteOfflineAliases(includeIdentityKeys: Boolean) {
         try {
             val store = keyStore()
             val aliases = store.aliases()
             val owned = mutableListOf<String>()
             while (aliases.hasMoreElements()) {
                 val alias = aliases.nextElement()
-                if (alias.startsWith(DATA_KEY_PREFIX) || alias == INDEX_KEY_ALIAS || alias == DEVICE_KEY_ALIAS) owned += alias
+                if (alias.startsWith(DATA_KEY_PREFIX) ||
+                    (includeIdentityKeys && (alias == INDEX_KEY_ALIAS || alias == DEVICE_KEY_ALIAS))
+                ) owned += alias
             }
             var failed = false
             owned.forEach { alias ->

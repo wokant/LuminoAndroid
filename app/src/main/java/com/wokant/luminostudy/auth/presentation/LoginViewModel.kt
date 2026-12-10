@@ -7,12 +7,14 @@ import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.R
 import com.wokant.luminostudy.network.ApiFailure
+import com.wokant.luminostudy.network.ConnectivityRestorationEvents
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import java.net.SocketTimeoutException
 
 data class LoginUiState(
@@ -25,7 +27,8 @@ data class LoginUiState(
     val recoveryMessageVisible: Boolean = false,
     val logoutMessage: LogoutUiMessage? = null,
     val isInitialized: Boolean = false,
-    val canRetryRestore: Boolean = false
+    val canRetryRestore: Boolean = false,
+    val requiresOnlineVerification: Boolean = false,
 )
 
 enum class LoginUiMessage(val resourceId: Int) {
@@ -44,13 +47,21 @@ enum class LoginUiMessage(val resourceId: Int) {
 }
 
 @HiltViewModel
-class LoginViewModel @Inject constructor(private val repository: AuthRepository) : ViewModel() {
+class LoginViewModel @Inject constructor(
+    private val repository: AuthRepository,
+    private val connectivity: ConnectivityRestorationEvents = ConnectivityRestorationEvents(),
+) : ViewModel() {
     private val mutableState = MutableStateFlow(LoginUiState())
     val state: StateFlow<LoginUiState> = mutableState.asStateFlow()
     val session: StateFlow<SessionUser?> = repository.session
 
     init {
         restoreSession()
+        viewModelScope.launch {
+            connectivity.events.collect {
+                if (mutableState.value.requiresOnlineVerification) retryRestoreSession()
+            }
+        }
     }
 
     fun retryRestoreSession() {
@@ -61,18 +72,27 @@ class LoginViewModel @Inject constructor(private val repository: AuthRepository)
         mutableState.value = mutableState.value.copy(
             isInitialized = false,
             canRetryRestore = false,
+            requiresOnlineVerification = false,
             message = null,
             isError = false
         )
         viewModelScope.launch {
             try {
-                repository.restoreSession()
+                if (repository.restoreSession() == null && connectivity.isKnownOffline()) {
+                    mutableState.value = mutableState.value.copy(
+                        canRetryRestore = true,
+                        requiresOnlineVerification = true,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (failure: Exception) {
                 val canRetry = failure.isRetryableSessionRestoreFailure()
                 mutableState.value = mutableState.value.copy(
                     message = failure.toLoginUiMessage(),
                     isError = true,
-                    canRetryRestore = canRetry
+                    canRetryRestore = canRetry,
+                    requiresOnlineVerification = canRetry,
                 )
             } finally {
                 mutableState.value = mutableState.value.copy(isInitialized = true)
