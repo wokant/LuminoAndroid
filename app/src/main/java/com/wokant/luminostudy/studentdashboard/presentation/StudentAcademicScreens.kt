@@ -1,4 +1,7 @@
 package com.wokant.luminostudy.studentdashboard.presentation
+import androidx.compose.ui.tooling.preview.Preview
+import com.wokant.luminostudy.preview.AcademicPreviewFixtures
+import com.wokant.luminostudy.preview.PreviewFrame
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -257,4 +260,35 @@ private fun String.attendanceLabel(): String = when (this) {
     "LATE" -> stringResource(R.string.student_attendance_status_late)
     "JUSTIFIED" -> stringResource(R.string.student_attendance_status_justified)
     else -> stringResource(R.string.student_attendance_status_unavailable)
+}
+
+@Preview(name = "Asistencia · contenido offline", locale = "es", showBackground = true)
+@Preview(name = "Asistencia · oscuro · EN", locale = "en", uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Composable
+private fun AttendanceOfflinePreview() = PreviewFrame {
+    StudentAttendanceScreen(StudentAttendanceUiState.Success(AcademicPreviewFixtures.attendance, AcademicPreviewFixtures.snapshotStatus), onPeriodSelected = {}, onRetry = {})
+}
+
+@Preview(name = "Asistencia · carga", locale = "en", showBackground = true)
+@Composable
+private fun AttendanceLoadingPreview() = PreviewFrame {
+    StudentAttendanceScreen(StudentAttendanceUiState.Loading(), onPeriodSelected = {}, onRetry = {})
+}
+
+@Preview(name = "Asistencia · vacío", locale = "es", showBackground = true)
+@Composable
+private fun AttendanceEmptyPreview() = PreviewFrame {
+    StudentAttendanceScreen(StudentAttendanceUiState.Empty(AcademicPreviewFixtures.attendance, AcademicPreviewFixtures.snapshotStatus), onPeriodSelected = {}, onRetry = {})
+}
+
+@Preview(name = "Asistencia · error de red", locale = "en", showBackground = true)
+@Composable
+private fun AttendanceErrorPreview() = PreviewFrame {
+    StudentAttendanceScreen(StudentAttendanceUiState.RequestFailed, onPeriodSelected = {}, onRetry = {})
+}
+
+@Preview(name = "Asistencia · conexión requerida", locale = "es", showBackground = true)
+@Composable
+private fun AttendanceConnectionRequiredPreview() = PreviewFrame {
+    StudentAttendanceScreen(StudentAttendanceUiState.NetworkUnavailable, onPeriodSelected = {}, onRetry = {})
 }
