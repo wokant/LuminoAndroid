@@ -39,6 +39,9 @@ import com.wokant.luminostudy.studentdashboard.domain.StudentDashboard
 import com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardRepository
+import com.wokant.luminostudy.studentdashboard.domain.StudentAcademicPeriod
+import com.wokant.luminostudy.studentdashboard.domain.StudentGradeItem
+import com.wokant.luminostudy.studentdashboard.domain.StudentGrades
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendance
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceSummary
@@ -380,6 +383,156 @@ class StudentDashboardScreenTest {
         }
         compose.waitForIdle()
         assertEquals("An unvalidated network revision must not trigger Attendance", 3, requestedFilters.size)
+    }
+
+    @Test
+    fun reconnectRevisionRefreshesVisibleDashboardAndShowsTheUpdatedResponse() {
+        val repository = ConnectivityRefreshRepository(syntheticDashboard())
+        val viewModel = StudentDashboardViewModel(LoadStudentDashboard(repository))
+        val user = SessionUser(
+            id = "synthetic-user",
+            email = "synthetic@example.test",
+            firstName = "Synthetic",
+            lastName = "Student",
+            memberships = listOf(SchoolMembership("synthetic-school", "Synthetic School", setOf(MobileRole.STUDENT))),
+        )
+        val context = MobileContext("synthetic-school", MobileRole.STUDENT)
+        var reconnectRevision by mutableLongStateOf(0L)
+        var validatedRevision by mutableLongStateOf(0L)
+        compose.setContent {
+            LuminoStudyTheme {
+                RolePortalScreen(
+                    user = user,
+                    context = context,
+                    institution = user.memberships.single(),
+                    loginViewModel = LoginViewModel(SyntheticAuthRepository()),
+                    onChangeInstitution = {},
+                    onChangeRole = {},
+                    studentDashboardViewModel = viewModel,
+                    connectivityRefreshRevision = reconnectRevision,
+                    validatedNetworkRevision = validatedRevision,
+                )
+            }
+        }
+        compose.runOnIdle { viewModel.load(context, user.id) }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            repository.dashboardRequests == 1 &&
+                (viewModel.state.value as? StudentDashboardUiState.Success)?.dashboard?.studentName == "Synthetic dashboard v1"
+        }
+
+        compose.runOnIdle { reconnectRevision = 1L }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            repository.dashboardRequests == 2 &&
+                (viewModel.state.value as? StudentDashboardUiState.Success)?.dashboard?.studentName == "Synthetic dashboard v2"
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Synthetic dashboard v2").assertExists()
+        assertEquals(2, repository.dashboardRequests)
+
+        compose.runOnIdle {
+            validatedRevision = 99L
+            reconnectRevision = 2L
+        }
+        compose.waitForIdle()
+        assertEquals("An unvalidated revision must not refetch Dashboard", 2, repository.dashboardRequests)
+    }
+
+    @Test
+    fun reconnectRevisionRefreshesVisibleGradesAndKeepsTheSelectedPeriod() {
+        val repository = ConnectivityRefreshRepository(syntheticDashboard())
+        val viewModel = StudentDashboardViewModel(LoadStudentDashboard(repository))
+        val user = SessionUser(
+            id = "synthetic-user",
+            email = "synthetic@example.test",
+            firstName = "Synthetic",
+            lastName = "Student",
+            memberships = listOf(SchoolMembership("synthetic-school", "Synthetic School", setOf(MobileRole.STUDENT))),
+        )
+        val context = MobileContext("synthetic-school", MobileRole.STUDENT)
+        var reconnectRevision by mutableLongStateOf(0L)
+        var validatedRevision by mutableLongStateOf(0L)
+        compose.setContent {
+            LuminoStudyTheme {
+                RolePortalScreen(
+                    user = user,
+                    context = context,
+                    institution = user.memberships.single(),
+                    loginViewModel = LoginViewModel(SyntheticAuthRepository()),
+                    onChangeInstitution = {},
+                    onChangeRole = {},
+                    studentDashboardViewModel = viewModel,
+                    connectivityRefreshRevision = reconnectRevision,
+                    validatedNetworkRevision = validatedRevision,
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("portal-nav-${R.string.nav_more}").performClick()
+        val gradesLabel = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.nav_grades)
+        compose.onNodeWithText(gradesLabel).performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            repository.gradePeriods == listOf(null) &&
+                (viewModel.gradesState.value as? com.wokant.luminostudy.studentdashboard.presentation.StudentGradesUiState.Success)
+                    ?.grades?.items?.singleOrNull()?.assessmentName == "Synthetic assessment v1"
+        }
+
+        compose.onNodeWithTag("student-grades-period-filter").performClick()
+        compose.onNodeWithText("Synthetic period").performClick()
+        compose.waitUntil(timeoutMillis = 5_000) {
+            repository.gradePeriods == listOf(null, "period-synthetic") &&
+                (viewModel.gradesState.value as? com.wokant.luminostudy.studentdashboard.presentation.StudentGradesUiState.Success)
+                    ?.grades?.items?.singleOrNull()?.assessmentName == "Synthetic assessment v2"
+        }
+
+        compose.runOnIdle { reconnectRevision = 1L }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            repository.gradePeriods == listOf(null, "period-synthetic", "period-synthetic") &&
+                (viewModel.gradesState.value as? com.wokant.luminostudy.studentdashboard.presentation.StudentGradesUiState.Success)
+                    ?.grades?.items?.singleOrNull()?.assessmentName == "Synthetic assessment v3"
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Synthetic assessment v3").assertExists()
+        assertEquals(listOf(null, "period-synthetic", "period-synthetic"), repository.gradePeriods)
+
+        compose.runOnIdle {
+            validatedRevision = 99L
+            reconnectRevision = 2L
+        }
+        compose.waitForIdle()
+        assertEquals("An unvalidated revision must not refetch Grades", 3, repository.gradePeriods.size)
+    }
+
+    private class ConnectivityRefreshRepository(
+        private val dashboard: StudentDashboard,
+    ) : StudentDashboardRepository {
+        var dashboardRequests = 0
+            private set
+        var gradePeriods = mutableListOf<String?>()
+            private set
+
+        override suspend fun load(context: StudentDashboardContext): Result<StudentDashboard> {
+            dashboardRequests += 1
+            return Result.success(dashboard.copy(studentName = "Synthetic dashboard v$dashboardRequests"))
+        }
+
+        override suspend fun loadGrades(context: StudentDashboardContext, academicPeriodId: String?): Result<StudentGrades> {
+            gradePeriods += academicPeriodId
+            val version = gradePeriods.size
+            return Result.success(
+                StudentGrades(
+                    hasActiveEnrollment = true,
+                    academicYearName = "Synthetic 2026",
+                    periods = listOf(StudentAcademicPeriod("period-synthetic", "Synthetic period", false)),
+                    items = listOf(
+                        StudentGradeItem(
+                            "grade-synthetic", "4.0", "5.0", "Synthetic assessment v$version", "Synthetic period",
+                            "Synthetic Mathematics", "Synthetic class", "", "2026-12-11",
+                        ),
+                    ),
+                    summaries = emptyList(),
+                ),
+            )
+        }
     }
 
     private fun syntheticDashboard() = StudentDashboard(

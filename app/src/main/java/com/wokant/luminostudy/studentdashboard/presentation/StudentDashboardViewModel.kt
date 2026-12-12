@@ -27,6 +27,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 
+private data class AcademicRequestKey(
+    val module: String,
+    val context: MobileContext,
+    /** Stable, non-secret account identity; prevents sharing work across account changes. */
+    val sessionUserId: String?,
+    val periodId: String? = null,
+    val attendanceFilters: StudentAttendanceFilters? = null,
+    val storedOnly: Boolean = false,
+)
+
 sealed interface StudentDashboardUiState {
     data object Idle : StudentDashboardUiState
     data object Loading : StudentDashboardUiState
@@ -152,7 +162,12 @@ class StudentDashboardViewModel @Inject constructor(
     private var gradesDisplayJob: Job? = null
     private var attendanceJob: Job? = null
     private var attendanceDisplayJob: Job? = null
+    private var subjectsRequestKey: AcademicRequestKey? = null
+    private var scheduleRequestKey: AcademicRequestKey? = null
+    private var gradesRequestKey: AcademicRequestKey? = null
+    private var attendanceRequestKey: AcademicRequestKey? = null
     private var activeContext: MobileContext? = null
+    private var activeSessionUserId: String? = null
     private var activeGradesPeriodId: String? = null
     private var activeAttendanceFilters: StudentAttendanceFilters? = null
     private var handledNetworkLoss = connectivity.network.value.lossRevision
@@ -172,10 +187,28 @@ class StudentDashboardViewModel @Inject constructor(
     }
 
     /** Refreshes the selected attendance query only while the same student context remains active. */
-    fun refreshActiveAttendance(context: MobileContext) {
-        if (context.role != MobileRole.STUDENT || activeContext != context || needsOnlineVerification()) return
+    fun refreshActiveAttendance(context: MobileContext, sessionUserId: String? = activeSessionUserId) {
+        if (context.role != MobileRole.STUDENT || activeContext != context ||
+            activeSessionUserId != sessionUserId || needsOnlineVerification()
+        ) return
         val filters = activeAttendanceFilters ?: return
-        loadAttendance(context, filters)
+        loadAttendance(context, filters, sessionUserId)
+    }
+
+    /** Refreshes the dashboard only for the same verified student account and context. */
+    fun refreshActiveDashboard(context: MobileContext, sessionUserId: String? = activeSessionUserId) {
+        if (context.role != MobileRole.STUDENT || activeContext != context ||
+            activeSessionUserId != sessionUserId || needsOnlineVerification()
+        ) return
+        refresh(context, sessionUserId)
+    }
+
+    /** Reloads the active grades query only for the same verified student account and context. */
+    fun refreshActiveGrades(context: MobileContext, sessionUserId: String? = activeSessionUserId) {
+        if (context.role != MobileRole.STUDENT || activeContext != context ||
+            activeSessionUserId != sessionUserId || needsOnlineVerification()
+        ) return
+        loadGrades(context, activeGradesPeriodId, sessionUserId)
     }
 
     private fun needsOnlineVerification(): Boolean = connectivity.network.value.let {
@@ -219,6 +252,7 @@ class StudentDashboardViewModel @Inject constructor(
         subjectDetailJob = null
         subjectsJob?.cancel()
         subjectsJob = null
+        subjectsRequestKey = null
         subjectsDisplayJob?.cancel()
         subjectsDisplayJob = null
         clearSchedule()
@@ -228,16 +262,19 @@ class StudentDashboardViewModel @Inject constructor(
         mutableSubjectDetailState.value = StudentSubjectDetailUiState.Idle
         mutableSubjectsState.value = StudentSubjectsUiState.Idle
         activeContext = null
+        activeSessionUserId = null
     }
 
-    private fun prepareContext(context: MobileContext) {
-        if (activeContext != context) clear()
+    private fun prepareContext(context: MobileContext, sessionUserId: String?) {
+        if (activeContext != context || activeSessionUserId != sessionUserId) clear()
         activeContext = context
+        activeSessionUserId = sessionUserId
     }
 
     fun clearSchedule() {
         scheduleJob?.cancel()
         scheduleJob = null
+        scheduleRequestKey = null
         scheduleDisplayJob?.cancel()
         scheduleDisplayJob = null
         mutableScheduleState.value = StudentScheduleUiState.Idle
@@ -246,6 +283,7 @@ class StudentDashboardViewModel @Inject constructor(
     fun clearGrades() {
         gradesJob?.cancel()
         gradesJob = null
+        gradesRequestKey = null
         gradesDisplayJob?.cancel()
         gradesDisplayJob = null
         activeGradesPeriodId = null
@@ -255,14 +293,21 @@ class StudentDashboardViewModel @Inject constructor(
     fun clearAttendance() {
         attendanceJob?.cancel()
         attendanceJob = null
+        attendanceRequestKey = null
         attendanceDisplayJob?.cancel()
         attendanceDisplayJob = null
         activeAttendanceFilters = null
         mutableAttendanceState.value = StudentAttendanceUiState.Idle
     }
 
-    fun loadGrades(context: MobileContext, academicPeriodId: String? = null) {
-        prepareContext(context)
+    fun loadGrades(
+        context: MobileContext,
+        academicPeriodId: String? = null,
+        sessionUserId: String? = null,
+    ) {
+        prepareContext(context, sessionUserId)
+        val requestKey = AcademicRequestKey("grades", context, sessionUserId, periodId = academicPeriodId)
+        if (gradesJob?.isActive == true && gradesRequestKey == requestKey) return
         activeGradesPeriodId = academicPeriodId
         gradesJob?.cancel()
         gradesDisplayJob?.cancel()
@@ -275,6 +320,7 @@ class StudentDashboardViewModel @Inject constructor(
             mutableGradesState.value = StudentGradesUiState.NetworkUnavailable
             return
         }
+        gradesRequestKey = requestKey
         gradesJob = viewModelScope.launch {
             mutableGradesState.value = StudentGradesUiState.Loading
             try {
@@ -299,15 +345,22 @@ class StudentDashboardViewModel @Inject constructor(
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
                 mutableGradesState.value = StudentGradesUiState.RequestFailed
+            } finally {
+                if (gradesRequestKey == requestKey) gradesRequestKey = null
             }
         }
     }
 
-    fun loadAttendance(context: MobileContext, academicPeriodId: String? = null) =
-        loadAttendance(context, StudentAttendanceFilters(academicPeriodId = academicPeriodId))
+    fun loadAttendance(
+        context: MobileContext,
+        academicPeriodId: String? = null,
+        sessionUserId: String? = null,
+    ) = loadAttendance(context, StudentAttendanceFilters(academicPeriodId = academicPeriodId), sessionUserId)
 
-    fun loadAttendance(context: MobileContext, filters: StudentAttendanceFilters) {
-        prepareContext(context)
+    fun loadAttendance(context: MobileContext, filters: StudentAttendanceFilters, sessionUserId: String? = null) {
+        prepareContext(context, sessionUserId)
+        val requestKey = AcademicRequestKey("attendance", context, sessionUserId, attendanceFilters = filters)
+        if (attendanceJob?.isActive == true && attendanceRequestKey == requestKey) return
         activeAttendanceFilters = filters
         attendanceJob?.cancel()
         attendanceDisplayJob?.cancel()
@@ -320,6 +373,7 @@ class StudentDashboardViewModel @Inject constructor(
             mutableAttendanceState.value = StudentAttendanceUiState.NetworkUnavailable
             return
         }
+        attendanceRequestKey = requestKey
         attendanceJob = viewModelScope.launch {
             val currentState = mutableAttendanceState.value
             val previousAttendance = when (currentState) {
@@ -358,6 +412,8 @@ class StudentDashboardViewModel @Inject constructor(
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
                 mutableAttendanceState.value = StudentAttendanceUiState.RequestFailed
+            } finally {
+                if (attendanceRequestKey == requestKey) attendanceRequestKey = null
             }
         }
     }
@@ -368,10 +424,13 @@ class StudentDashboardViewModel @Inject constructor(
         mutableSubjectDetailState.value = StudentSubjectDetailUiState.Idle
     }
 
-    fun loadSubjects(context: MobileContext) = loadSubjects(context, storedOnly = needsOnlineVerification())
+    fun loadSubjects(context: MobileContext, sessionUserId: String? = null) =
+        loadSubjects(context, storedOnly = needsOnlineVerification(), sessionUserId)
 
-    private fun loadSubjects(context: MobileContext, storedOnly: Boolean) {
-        prepareContext(context)
+    private fun loadSubjects(context: MobileContext, storedOnly: Boolean, sessionUserId: String? = activeSessionUserId) {
+        prepareContext(context, sessionUserId)
+        val requestKey = AcademicRequestKey("subjects", context, sessionUserId, storedOnly = storedOnly)
+        if (subjectsJob?.isActive == true && subjectsRequestKey == requestKey) return
         subjectsJob?.cancel()
         subjectsDisplayJob?.cancel()
         subjectsDisplayJob = null
@@ -379,6 +438,7 @@ class StudentDashboardViewModel @Inject constructor(
             mutableSubjectsState.value = StudentSubjectsUiState.Idle
             return
         }
+        subjectsRequestKey = requestKey
         subjectsJob = viewModelScope.launch {
             mutableSubjectsState.value = StudentSubjectsUiState.Loading
             try {
@@ -419,14 +479,19 @@ class StudentDashboardViewModel @Inject constructor(
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
                 mutableSubjectsState.value = StudentSubjectsUiState.RequestFailed
+            } finally {
+                if (subjectsRequestKey == requestKey) subjectsRequestKey = null
             }
         }
     }
 
-    fun loadSchedule(context: MobileContext) = loadSchedule(context, storedOnly = needsOnlineVerification())
+    fun loadSchedule(context: MobileContext, sessionUserId: String? = null) =
+        loadSchedule(context, storedOnly = needsOnlineVerification(), sessionUserId)
 
-    private fun loadSchedule(context: MobileContext, storedOnly: Boolean) {
-        prepareContext(context)
+    private fun loadSchedule(context: MobileContext, storedOnly: Boolean, sessionUserId: String? = activeSessionUserId) {
+        prepareContext(context, sessionUserId)
+        val requestKey = AcademicRequestKey("schedule", context, sessionUserId, storedOnly = storedOnly)
+        if (scheduleJob?.isActive == true && scheduleRequestKey == requestKey) return
         scheduleJob?.cancel()
         scheduleDisplayJob?.cancel()
         scheduleDisplayJob = null
@@ -434,6 +499,7 @@ class StudentDashboardViewModel @Inject constructor(
             mutableScheduleState.value = StudentScheduleUiState.Idle
             return
         }
+        scheduleRequestKey = requestKey
         scheduleJob = viewModelScope.launch {
             mutableScheduleState.value = StudentScheduleUiState.Loading
             try {
@@ -471,6 +537,8 @@ class StudentDashboardViewModel @Inject constructor(
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
                 mutableScheduleState.value = StudentScheduleUiState.RequestFailed
+            } finally {
+                if (scheduleRequestKey == requestKey) scheduleRequestKey = null
             }
         }
     }
@@ -571,8 +639,8 @@ class StudentDashboardViewModel @Inject constructor(
         }
     }
 
-    fun loadSubjectDetail(context: MobileContext, assignmentId: String) {
-        prepareContext(context)
+    fun loadSubjectDetail(context: MobileContext, assignmentId: String, sessionUserId: String? = null) {
+        prepareContext(context, sessionUserId)
         clearSubjectDetail()
         if (context.role != MobileRole.STUDENT) return
         if (needsOnlineVerification()) {
@@ -602,8 +670,8 @@ class StudentDashboardViewModel @Inject constructor(
         }
     }
 
-    fun load(context: MobileContext) {
-        prepareContext(context)
+    fun load(context: MobileContext, sessionUserId: String? = null) {
+        prepareContext(context, sessionUserId)
         loadJob?.cancel()
         loadJob = null
         if (context.role != MobileRole.STUDENT) {
@@ -641,8 +709,8 @@ class StudentDashboardViewModel @Inject constructor(
     }
 
     /** Refreshes the current student dashboard without discarding the last visible content. */
-    fun refresh(context: MobileContext) {
-        prepareContext(context)
+    fun refresh(context: MobileContext, sessionUserId: String? = null) {
+        prepareContext(context, sessionUserId)
         if (context.role != MobileRole.STUDENT) {
             mutableState.value = StudentDashboardUiState.Idle
             return
@@ -660,7 +728,7 @@ class StudentDashboardViewModel @Inject constructor(
             else -> null
         }
         if (currentDashboard == null) {
-            load(context)
+        load(context, sessionUserId)
             return
         }
 

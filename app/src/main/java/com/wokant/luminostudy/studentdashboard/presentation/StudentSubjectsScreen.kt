@@ -15,10 +15,13 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,23 +46,32 @@ fun StudentSubjectsScreen(
     onBack: () -> Unit,
     onRetrySubjects: () -> Unit,
     onRetry: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRefresh: () -> Unit = onRetrySubjects,
 ) {
     var selectedAssignmentId by rememberSaveable { mutableStateOf<String?>(null) }
+    var isRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(subjectsState) { if (subjectsState !is StudentSubjectsUiState.Loading) isRefreshing = false }
     DisposableEffect(Unit) { onDispose { onBack() } }
-    when (detailState) {
-        StudentSubjectDetailUiState.Idle -> SubjectList(
-            state = subjectsState,
-            onOpen = { id -> selectedAssignmentId = id; onOpenSubject(id) },
-            onRetry = onRetrySubjects,
-            modifier = modifier
-        )
-        StudentSubjectDetailUiState.Loading -> Column {
-            OutlinedButton(onClick = { selectedAssignmentId = null; onBack() }, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text(stringResource(R.string.subject_back)) }
-            SubjectLoading(modifier)
+    PullToRefreshBox(
+        isRefreshing = isRefreshing || (detailState == StudentSubjectDetailUiState.Idle && subjectsState is StudentSubjectsUiState.Loading),
+        onRefresh = { isRefreshing = true; onRefresh() },
+        modifier = modifier.fillMaxSize().testTag("student-subjects-pull-refresh"),
+    ) {
+        when (detailState) {
+            StudentSubjectDetailUiState.Idle -> SubjectList(
+                state = subjectsState,
+                onOpen = { id -> selectedAssignmentId = id; onOpenSubject(id) },
+                onRetry = onRetrySubjects,
+                modifier = Modifier.fillMaxSize()
+            )
+            StudentSubjectDetailUiState.Loading -> Column(Modifier.fillMaxSize()) {
+                OutlinedButton(onClick = { selectedAssignmentId = null; onBack() }, modifier = Modifier.fillMaxWidth().padding(16.dp)) { Text(stringResource(R.string.subject_back)) }
+                SubjectLoading(Modifier.fillMaxSize())
+            }
+            is StudentSubjectDetailUiState.Success -> SubjectDetail(detailState.subject, { selectedAssignmentId = null; onBack() }, Modifier.fillMaxSize())
+            else -> SubjectFailure(detailState, { selectedAssignmentId = null; onBack() }, { selectedAssignmentId?.let(onRetry) }, Modifier.fillMaxSize())
         }
-        is StudentSubjectDetailUiState.Success -> SubjectDetail(detailState.subject, { selectedAssignmentId = null; onBack() }, modifier)
-        else -> SubjectFailure(detailState, { selectedAssignmentId = null; onBack() }, { selectedAssignmentId?.let(onRetry) }, modifier)
     }
 }
 

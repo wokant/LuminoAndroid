@@ -14,10 +14,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,22 +45,31 @@ fun StudentScheduleScreen(
     state: StudentScheduleUiState,
     onRetry: () -> Unit,
     onClear: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRefresh: () -> Unit = onRetry,
 ) {
     DisposableEffect(Unit) { onDispose(onClear) }
     var selectedDay by rememberSaveable { mutableIntStateOf(LocalDate.now().dayOfWeek.value) }
-    when (state) {
-        StudentScheduleUiState.Idle, StudentScheduleUiState.Loading -> ScheduleLoading(modifier)
-        StudentScheduleUiState.Empty -> ScheduleMessage(R.string.dashboard_no_schedule, modifier)
-        StudentScheduleUiState.NetworkUnavailable -> ConnectionRequiredScreen(onRetry, modifier)
-        is StudentScheduleUiState.Success -> ScheduleContent(
-            entries = state.entries,
-            snapshotStatus = state.snapshotStatus,
-            selectedDay = selectedDay,
-            onDaySelected = { selectedDay = it },
-            modifier = modifier,
-        )
-        else -> ScheduleFailure(state, onRetry, modifier)
+    var isRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(state) { if (state != StudentScheduleUiState.Loading) isRefreshing = false }
+    PullToRefreshBox(
+        isRefreshing = isRefreshing || state == StudentScheduleUiState.Loading,
+        onRefresh = { isRefreshing = true; onRefresh() },
+        modifier = modifier.fillMaxSize().testTag("student-schedule-pull-refresh"),
+    ) {
+        when (state) {
+            StudentScheduleUiState.Idle, StudentScheduleUiState.Loading -> ScheduleLoading(Modifier.fillMaxSize())
+            StudentScheduleUiState.Empty -> ScheduleMessage(R.string.dashboard_no_schedule, Modifier.fillMaxSize())
+            StudentScheduleUiState.NetworkUnavailable -> ConnectionRequiredScreen(onRetry, Modifier.fillMaxSize())
+            is StudentScheduleUiState.Success -> ScheduleContent(
+                entries = state.entries,
+                snapshotStatus = state.snapshotStatus,
+                selectedDay = selectedDay,
+                onDaySelected = { selectedDay = it },
+                modifier = Modifier.fillMaxSize(),
+            )
+            else -> ScheduleFailure(state, onRetry, Modifier.fillMaxSize())
+        }
     }
 }
 

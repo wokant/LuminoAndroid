@@ -65,7 +65,7 @@ fun LuminoStudyApp(
             studentDashboardViewModel.clear()
         } else {
             studentDashboardViewModel.confirmOnlineContext(portal.validatedNetworkRevision)
-            studentDashboardViewModel.load(portal.context)
+            studentDashboardViewModel.load(portal.context, portal.user.id)
         }
     }
 
