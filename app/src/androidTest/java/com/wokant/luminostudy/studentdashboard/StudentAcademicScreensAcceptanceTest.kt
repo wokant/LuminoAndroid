@@ -451,7 +451,9 @@ class StudentAcademicScreensAcceptanceTest {
         compose.runOnIdle { state = StudentScheduleUiState.Empty }
         compose.onNodeWithText(context.getString(R.string.dashboard_no_schedule)).assertExists()
         compose.runOnIdle { state = StudentScheduleUiState.NetworkUnavailable }
-        compose.onNodeWithTag("student-schedule-retry").assertHasClickAction().performClick()
+        compose.onNodeWithText(context.getString(R.string.connection_required_title)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.connection_required_message)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.retry_connection)).assertHasClickAction().performClick()
         compose.runOnIdle { assertEquals(1, retries) }
 
         val today = LocalDate.now().dayOfWeek.value
