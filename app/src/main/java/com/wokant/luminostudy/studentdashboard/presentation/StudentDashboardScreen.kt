@@ -1,4 +1,7 @@
 package com.wokant.luminostudy.studentdashboard.presentation
+import androidx.compose.ui.tooling.preview.Preview
+import com.wokant.luminostudy.preview.AcademicPreviewFixtures
+import com.wokant.luminostudy.preview.PreviewFrame
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -323,4 +326,35 @@ private fun GradeRow(grade: DashboardGrade) {
 private fun SummaryRow(summary: DashboardGradeSummary) {
     Text(stringResource(R.string.dashboard_summary_period, summary.period), style = MaterialTheme.typography.bodyMedium)
     Text(stringResource(R.string.dashboard_summary_average, summary.weightedAverage), style = MaterialTheme.typography.bodyLarge)
+}
+
+@Preview(name = "Dashboard · contenido · claro · ES", locale = "es", showBackground = true)
+@Preview(name = "Dashboard · offline · oscuro · EN", locale = "en", uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Composable
+private fun DashboardContentPreview() = PreviewFrame {
+    StudentDashboardScreen(StudentDashboardUiState.Success(AcademicPreviewFixtures.dashboard), "Institución de ejemplo", {}, modifier = Modifier)
+}
+
+@Preview(name = "Dashboard · carga", locale = "es", showBackground = true)
+@Composable
+private fun DashboardLoadingPreview() = PreviewFrame {
+    StudentDashboardScreen(StudentDashboardUiState.Loading, "Institución de ejemplo", {})
+}
+
+@Preview(name = "Dashboard · sin matrícula", locale = "en", showBackground = true)
+@Composable
+private fun DashboardEmptyPreview() = PreviewFrame {
+    StudentDashboardScreen(StudentDashboardUiState.Empty, "Example institution", {})
+}
+
+@Preview(name = "Dashboard · conexión requerida", locale = "es", showBackground = true)
+@Composable
+private fun DashboardConnectionRequiredPreview() = PreviewFrame {
+    StudentDashboardScreen(StudentDashboardUiState.NetworkUnavailable, "Institución de ejemplo", {})
+}
+
+@Preview(name = "Dashboard · error recuperable", locale = "en", showBackground = true)
+@Composable
+private fun DashboardErrorPreview() = PreviewFrame {
+    StudentDashboardScreen(StudentDashboardUiState.RequestFailed, "Example institution", {})
 }

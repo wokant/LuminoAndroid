@@ -1,4 +1,7 @@
 package com.wokant.luminostudy.studentdashboard.presentation
+import androidx.compose.ui.tooling.preview.Preview
+import com.wokant.luminostudy.preview.AcademicPreviewFixtures
+import com.wokant.luminostudy.preview.PreviewFrame
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -165,4 +168,35 @@ private fun GradeCard(grade: StudentGradeItem, offline: Boolean) {
             }
         }
     }
+}
+
+@Preview(name = "Calificaciones · contenido offline", locale = "es", showBackground = true)
+@Preview(name = "Calificaciones · oscuro · EN", locale = "en", uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Composable
+private fun GradesOfflinePreview() = PreviewFrame {
+    StudentGradesScreen(StudentGradesUiState.Success(AcademicPreviewFixtures.grades, AcademicPreviewFixtures.snapshotStatus), onPeriodSelected = {}, onRetry = {})
+}
+
+@Preview(name = "Calificaciones · carga", locale = "en", showBackground = true)
+@Composable
+private fun GradesLoadingPreview() = PreviewFrame {
+    StudentGradesScreen(StudentGradesUiState.Loading, onPeriodSelected = {}, onRetry = {})
+}
+
+@Preview(name = "Calificaciones · vacío", locale = "es", showBackground = true)
+@Composable
+private fun GradesEmptyPreview() = PreviewFrame {
+    StudentGradesScreen(StudentGradesUiState.Empty(AcademicPreviewFixtures.grades, AcademicPreviewFixtures.snapshotStatus), onPeriodSelected = {}, onRetry = {})
+}
+
+@Preview(name = "Calificaciones · error de red", locale = "en", showBackground = true)
+@Composable
+private fun GradesErrorPreview() = PreviewFrame {
+    StudentGradesScreen(StudentGradesUiState.RequestFailed, onPeriodSelected = {}, onRetry = {})
+}
+
+@Preview(name = "Calificaciones · conexión requerida", locale = "es", showBackground = true)
+@Composable
+private fun GradesConnectionRequiredPreview() = PreviewFrame {
+    StudentGradesScreen(StudentGradesUiState.NetworkUnavailable, onPeriodSelected = {}, onRetry = {})
 }
