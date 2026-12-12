@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertHasClickAction
@@ -21,6 +22,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wokant.luminostudy.R
@@ -28,14 +31,22 @@ import com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem
 import com.wokant.luminostudy.studentdashboard.domain.DashboardSubject
 import com.wokant.luminostudy.studentdashboard.domain.StudentAcademicPeriod
 import com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus
+import com.wokant.luminostudy.studentdashboard.domain.DashboardEnrollment
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendance
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceItem
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceSummary
+import com.wokant.luminostudy.studentdashboard.domain.StudentDashboard
+import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
+import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardRepository
+import com.wokant.luminostudy.studentdashboard.domain.LoadStudentDashboard
 import com.wokant.luminostudy.studentdashboard.domain.StudentGradeItem
 import com.wokant.luminostudy.studentdashboard.domain.StudentGradeSummary
 import com.wokant.luminostudy.studentdashboard.domain.StudentGrades
 import com.wokant.luminostudy.studentdashboard.presentation.StudentAttendanceScreen
 import com.wokant.luminostudy.studentdashboard.presentation.StudentAttendanceUiState
+import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardScreen
+import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardUiState
+import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
 import com.wokant.luminostudy.studentdashboard.presentation.formatAttendanceCivilDate
 import com.wokant.luminostudy.studentdashboard.presentation.StudentGradesScreen
 import com.wokant.luminostudy.studentdashboard.presentation.StudentGradesUiState
@@ -45,7 +56,13 @@ import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectDetail
 import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectsScreen
 import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectsUiState
 import com.wokant.luminostudy.ui.theme.LuminoStudyTheme
+import com.wokant.luminostudy.auth.domain.model.MobileContext
+import com.wokant.luminostudy.auth.domain.model.MobileRole
 import java.time.LocalDate
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -58,6 +75,13 @@ class StudentAcademicScreensAcceptanceTest {
     @get:Rule val compose = createComposeRule()
 
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    private fun withLocale(languageTag: String): android.content.Context {
+        val configuration = android.content.res.Configuration(context.resources.configuration).apply {
+            setLocale(Locale.forLanguageTag(languageTag))
+        }
+        return context.createConfigurationContext(configuration)
+    }
 
     @Test
     fun subjectListShowsLoadingEmptySuccessAndRetryableError() {
@@ -141,6 +165,271 @@ class StudentAcademicScreensAcceptanceTest {
         compose.onAllNodesWithText("Synthetic Mathematics").assertCountEquals(2)
         compose.onNodeWithText("Synthetic Private Teacher").assertDoesNotExist()
         compose.onNodeWithText("Synthetic Private Room").assertDoesNotExist()
+    }
+
+    @Test
+    fun pullToRefreshLoadsAndDisplaysUpdatedSyntheticDataForEveryModule() {
+        var activeModule by mutableStateOf("dashboard")
+        val repository = PullRefreshRepository()
+        val viewModel = StudentDashboardViewModel(LoadStudentDashboard(repository))
+        val student = MobileContext("school-synthetic", MobileRole.STUDENT)
+
+        viewModel.load(student, sessionUserId = "synthetic-user")
+        viewModel.loadSubjects(student, sessionUserId = "synthetic-user")
+        viewModel.loadSchedule(student, sessionUserId = "synthetic-user")
+        viewModel.loadGrades(student, "period-synthetic", sessionUserId = "synthetic-user")
+        viewModel.loadAttendance(student, "period-synthetic", sessionUserId = "synthetic-user")
+
+        compose.setContent {
+            val dashboard by viewModel.state.collectAsState()
+            val subjects by viewModel.subjectsState.collectAsState()
+            val schedule by viewModel.scheduleState.collectAsState()
+            val grades by viewModel.gradesState.collectAsState()
+            val attendance by viewModel.attendanceState.collectAsState()
+            LuminoStudyTheme {
+                when (activeModule) {
+                    "dashboard" -> StudentDashboardScreen(
+                        state = dashboard, institutionName = "Synthetic school",
+                        onRetry = { viewModel.load(student, sessionUserId = "synthetic-user") },
+                        onRefresh = { viewModel.refresh(student, sessionUserId = "synthetic-user") },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    "subjects" -> StudentSubjectsScreen(
+                        subjectsState = subjects,
+                        detailState = StudentSubjectDetailUiState.Idle,
+                        onOpenSubject = {}, onBack = {},
+                        onRetrySubjects = { viewModel.loadSubjects(student, sessionUserId = "synthetic-user") },
+                        onRetry = {},
+                        onRefresh = { viewModel.loadSubjects(student, sessionUserId = "synthetic-user") },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    "schedule" -> StudentScheduleScreen(
+                        state = schedule,
+                        onRetry = { viewModel.loadSchedule(student, sessionUserId = "synthetic-user") },
+                        onClear = {}, onRefresh = { viewModel.loadSchedule(student, sessionUserId = "synthetic-user") },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    "grades" -> StudentGradesScreen(
+                        state = grades, onPeriodSelected = {}, onRetry = {},
+                        onRefresh = { viewModel.loadGrades(student, it ?: "period-synthetic", sessionUserId = "synthetic-user") },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    else -> StudentAttendanceScreen(
+                        state = attendance, onPeriodSelected = {}, onRetry = {},
+                        onRefresh = { viewModel.loadAttendance(student, it ?: "period-synthetic", sessionUserId = "synthetic-user") },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+
+        val contentTags = listOf(
+            "student-dashboard-content",
+            "student-subjects-list",
+            "student-schedule-content",
+            "student-grades-content",
+            "student-attendance-content",
+        )
+        val modules = listOf("dashboard", "subjects", "schedule", "grades", "attendance")
+        val pullTags = listOf(
+            "student-dashboard-content",
+            "student-subjects-pull-refresh",
+            "student-schedule-pull-refresh",
+            "student-grades-pull-refresh",
+            "student-attendance-pull-refresh",
+        )
+        val initialVisible = listOf(
+            "Synthetic Student v1", "Synthetic Mathematics v1", "Synthetic Schedule v1",
+            "Synthetic grade v1", "Synthetic attendance v1",
+        )
+        val updatedVisible = listOf(
+            "Synthetic Student v2", "Synthetic Mathematics v2", "Synthetic Schedule v2",
+            "Synthetic grade v2", "Synthetic attendance v2",
+        )
+        fun hasModuleValue(module: String, value: String): Boolean = when (module) {
+            "dashboard" -> (viewModel.state.value as? StudentDashboardUiState.Success)
+                ?.dashboard?.studentName == value
+            "subjects" -> (viewModel.subjectsState.value as? StudentSubjectsUiState.Success)
+                ?.subjects?.any { it.name == value } == true
+            "schedule" -> (viewModel.scheduleState.value as? StudentScheduleUiState.Success)
+                ?.entries?.any { it.subject == value } == true
+            "grades" -> (viewModel.gradesState.value as? StudentGradesUiState.Success)
+                ?.grades?.items?.any { it.assessmentName == value } == true
+            else -> (viewModel.attendanceState.value as? StudentAttendanceUiState.Success)
+                ?.attendance?.items?.any { it.subjectName == value } == true
+        }
+
+        compose.waitUntil(10_000) {
+            repository.counts() == mapOf("dashboard" to 1, "subjects" to 1, "schedule" to 1, "grades" to 1, "attendance" to 1) &&
+                modules.indices.all { index -> hasModuleValue(modules[index], initialVisible[index]) }
+        }
+
+        contentTags.forEachIndexed { index, contentTag ->
+            if (index > 0) compose.runOnIdle { activeModule = modules[index] }
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText(initialVisible[index]).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.waitForIdle()
+            compose.onNodeWithText(initialVisible[index]).assertExists()
+            compose.onNodeWithTag(contentTag).assertExists().performTouchInput { swipeDown() }
+            compose.waitUntil(10_000) { hasModuleValue(modules[index], updatedVisible[index]) }
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText(updatedVisible[index]).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.waitForIdle()
+            assertEquals("Pull refresh must issue exactly one repository load", 2, repository.counts()[modules[index]])
+            compose.onNodeWithTag(pullTags[index]).assertExists()
+            compose.onNodeWithText(updatedVisible[index]).assertExists()
+        }
+    }
+
+    @Test
+    fun freshAndStaleSnapshotStatusAndLastUpdatedRenderAcrossLocalesAndThemes() {
+        val timestamp = 1_800_000_000_000L
+        val spanish = withLocale("es")
+        val english = withLocale("en-US")
+        var language by mutableStateOf("es")
+        var darkTheme by mutableStateOf(false)
+        var stale by mutableStateOf(false)
+        compose.setContent {
+            val localizedContext = if (language == "es") spanish else english
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalContext provides localizedContext,
+                androidx.compose.ui.platform.LocalConfiguration provides localizedContext.resources.configuration,
+            ) {
+                LuminoStudyTheme(darkTheme = darkTheme) {
+                    val status = AcademicSnapshotStatus(offline = true, stale = stale, lastUpdatedEpochMillis = timestamp)
+                    Column(Modifier.fillMaxSize()) {
+                        StudentDashboardScreen(
+                            StudentDashboardUiState.Success(
+                                StudentDashboard(
+                                    "Synthetic Student", listOf(DashboardEnrollment("Synthetic 2026", "Synthetic class")),
+                                    emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), offlineSnapshotStatus = status,
+                                ),
+                            ),
+                            institutionName = "Synthetic institution", onRetry = {}, modifier = Modifier.height(130.dp),
+                        )
+                        StudentSubjectsScreen(
+                            StudentSubjectsUiState.Success(listOf(DashboardSubject("subject", "assignment", "Synthetic subject", "Class", "")), status),
+                            StudentSubjectDetailUiState.Idle, {}, {}, {}, {}, modifier = Modifier.height(130.dp),
+                        )
+                        StudentScheduleScreen(
+                            StudentScheduleUiState.Success(listOf(DashboardScheduleItem(LocalDate.now().dayOfWeek.value, "08:00", "09:00", "Synthetic schedule", "", "", null)), status),
+                            {}, {}, modifier = Modifier.height(130.dp),
+                        )
+                        StudentGradesScreen(
+                            StudentGradesUiState.Success(
+                                StudentGrades(true, "Synthetic year", listOf(StudentAcademicPeriod("period", "Synthetic period", false)),
+                                    listOf(StudentGradeItem("grade", "4.0", "5.0", "Synthetic assessment", "Synthetic period", "Synthetic subject", "Class", "", "2026-12-11")), emptyList()),
+                                status,
+                            ),
+                            onPeriodSelected = {}, onRetry = {}, modifier = Modifier.height(130.dp),
+                        )
+                        StudentAttendanceScreen(
+                            StudentAttendanceUiState.Success(
+                                StudentAttendance(true, "Synthetic year", listOf(StudentAcademicPeriod("period", "Synthetic period", false)),
+                                    listOf(StudentAttendanceItem("attendance", "2026-12-11", "PRESENT", null, "Synthetic subject", "")),
+                                    StudentAttendanceSummary(1.0, 1.0, 0.0, 0.0, 0.0, 100.0)),
+                                status,
+                            ),
+                            onPeriodSelected = {}, onRetry = {}, modifier = Modifier.height(130.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        for (languageCode in listOf("es", "en")) {
+            for (isDark in listOf(false, true)) {
+                for (isStale in listOf(false, true)) {
+                    compose.runOnIdle {
+                        language = languageCode
+                        darkTheme = isDark
+                        stale = isStale
+                    }
+                    compose.waitForIdle()
+                    compose.onAllNodesWithTag("offline-snapshot-status").assertCountEquals(5)
+                    val localizedContext = if (languageCode == "es") spanish else english
+                    val updated = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
+                        .withLocale(localizedContext.resources.configuration.locales[0])
+                        .withZone(ZoneId.systemDefault())
+                        .format(Instant.ofEpochMilli(timestamp))
+                    val expectedText = localizedContext.getString(
+                        if (isStale) R.string.offline_data_stale_updated else R.string.offline_data_updated,
+                        updated,
+                    )
+                    compose.onAllNodesWithText(expectedText).assertCountEquals(5)
+                }
+            }
+        }
+    }
+
+    private class PullRefreshRepository : StudentDashboardRepository {
+        private val requests = mutableMapOf("dashboard" to 0, "subjects" to 0, "schedule" to 0, "grades" to 0, "attendance" to 0)
+
+        @Synchronized fun counts(): Map<String, Int> = requests.toMap()
+
+        @Synchronized private fun next(module: String): Int {
+            val count = (requests[module] ?: 0) + 1
+            requests[module] = count
+            return count
+        }
+
+        override suspend fun load(context: StudentDashboardContext): Result<StudentDashboard> {
+            val version = next("dashboard")
+            return Result.success(
+                StudentDashboard(
+                    studentName = "Synthetic Student v$version",
+                    enrollments = listOf(DashboardEnrollment("Synthetic 2026", "Synthetic Class")),
+                    subjects = listOf(subject(version)),
+                    schedule = listOf(schedule(version)),
+                    tasks = emptyList(), events = emptyList(), gradeSummaries = emptyList(),
+                )
+            )
+        }
+
+        override suspend fun loadSubjects(context: StudentDashboardContext): Result<List<DashboardSubject>> =
+            Result.success(listOf(subject(next("subjects"))))
+
+        override suspend fun loadSchedule(context: StudentDashboardContext): Result<List<DashboardScheduleItem>> =
+            Result.success(listOf(schedule(next("schedule"))))
+
+        override suspend fun loadGrades(context: StudentDashboardContext, academicPeriodId: String?): Result<StudentGrades> {
+            val version = next("grades")
+            return Result.success(
+                StudentGrades(
+                    hasActiveEnrollment = true,
+                    academicYearName = "Synthetic 2026",
+                    periods = listOf(StudentAcademicPeriod("period-synthetic", "Synthetic period", false)),
+                    items = listOf(StudentGradeItem("grade-synthetic", "4.0", "5.0", "Synthetic grade v$version", "Synthetic period", "Synthetic Mathematics", "Synthetic class", "", "2026-12-11")),
+                    summaries = emptyList(),
+                )
+            )
+        }
+
+        override suspend fun loadAttendance(
+            context: StudentDashboardContext,
+            filters: com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters,
+        ): Result<StudentAttendance> {
+            val version = next("attendance")
+            return Result.success(
+                StudentAttendance(
+                    hasActiveEnrollment = true,
+                    academicYearName = "Synthetic 2026",
+                    periods = listOf(StudentAcademicPeriod("period-synthetic", "Synthetic period", false)),
+                    items = listOf(StudentAttendanceItem("attendance-synthetic", "2026-12-11", "PRESENT", null, "Synthetic attendance v$version", "")),
+                    summary = StudentAttendanceSummary(1.0, 1.0, 0.0, 0.0, 0.0, 100.0),
+                )
+            )
+        }
+
+        private fun subject(version: Int) = DashboardSubject(
+            "subject-synthetic", "assignment-synthetic", "Synthetic Mathematics v$version", "Synthetic Classroom", "",
+        )
+
+        private fun schedule(version: Int) = DashboardScheduleItem(
+            LocalDate.now().dayOfWeek.value, "08:00", "09:00", "Synthetic Schedule v$version", "Synthetic Classroom", "", null,
+        )
     }
 
     @Test

@@ -18,7 +18,9 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,26 +50,35 @@ fun StudentGradesScreen(
     selectionScopeKey: String = "",
     onPeriodSelected: (String?) -> Unit,
     onRetry: (String?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRefresh: (String?) -> Unit = onRetry,
 ) {
     var selectedPeriod by rememberSaveable(selectionScopeKey) { mutableStateOf<String?>(null) }
-    when (state) {
-        StudentGradesUiState.Idle, StudentGradesUiState.Loading -> LoadingScreen(R.string.student_grades_loading, modifier)
-        is StudentGradesUiState.Success -> GradesContent(state.grades, state.snapshotStatus, selectedPeriod ?: restoredOfflinePeriod(state.grades, state.snapshotStatus), { periodId ->
-            selectedPeriod = periodId
-            onPeriodSelected(periodId)
-        }, modifier)
-        is StudentGradesUiState.Empty -> Column(modifier) {
-            OfflineSnapshotStatusLabel(state.snapshotStatus, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            EmptyScreen(
-                title = R.string.nav_grades,
-                message = if (state.grades.hasActiveEnrollment) R.string.student_grades_empty else R.string.student_grades_no_enrollment,
-                modifier = Modifier,
-                showReset = state.grades.periods.isNotEmpty() && !state.snapshotStatus.offline,
-                onReset = { selectedPeriod = null; onPeriodSelected(null) }
-            )
+    var isRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(state) { if (state !is StudentGradesUiState.Loading) isRefreshing = false }
+    PullToRefreshBox(
+        isRefreshing = isRefreshing || state is StudentGradesUiState.Loading,
+        onRefresh = { isRefreshing = true; onRefresh(selectedPeriod) },
+        modifier = modifier.fillMaxSize().testTag("student-grades-pull-refresh"),
+    ) {
+        when (state) {
+            StudentGradesUiState.Idle, StudentGradesUiState.Loading -> LoadingScreen(R.string.student_grades_loading, Modifier.fillMaxSize())
+            is StudentGradesUiState.Success -> GradesContent(state.grades, state.snapshotStatus, selectedPeriod ?: restoredOfflinePeriod(state.grades, state.snapshotStatus), { periodId ->
+                selectedPeriod = periodId
+                onPeriodSelected(periodId)
+            }, Modifier.fillMaxSize())
+            is StudentGradesUiState.Empty -> Column(Modifier.fillMaxSize()) {
+                OfflineSnapshotStatusLabel(state.snapshotStatus, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                EmptyScreen(
+                    title = R.string.nav_grades,
+                    message = if (state.grades.hasActiveEnrollment) R.string.student_grades_empty else R.string.student_grades_no_enrollment,
+                    modifier = Modifier,
+                    showReset = state.grades.periods.isNotEmpty() && !state.snapshotStatus.offline,
+                    onReset = { selectedPeriod = null; onPeriodSelected(null) }
+                )
+            }
+            else -> FailureScreen(state.gradesFailureMessage(), R.string.nav_grades, { onRetry(selectedPeriod) }, Modifier.fillMaxSize())
         }
-        else -> FailureScreen(state.gradesFailureMessage(), R.string.nav_grades, { onRetry(selectedPeriod) }, modifier)
     }
 }
 
@@ -164,36 +175,45 @@ fun StudentAttendanceScreen(
     selectionScopeKey: String = "",
     onPeriodSelected: (String?) -> Unit,
     onRetry: (String?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRefresh: (String?) -> Unit = onRetry,
 ) {
     var selectedPeriod by rememberSaveable(selectionScopeKey) { mutableStateOf<String?>(null) }
-    when (state) {
-        StudentAttendanceUiState.Idle -> LoadingScreen(R.string.student_attendance_loading, modifier)
-        is StudentAttendanceUiState.Loading -> state.previousAttendance?.let { attendance ->
-            val effectivePeriod = selectedPeriod ?: if (state.snapshotStatus.offline) attendance.periods.singleOrNull()?.id else null
-            AttendanceContent(attendance, state.snapshotStatus, effectivePeriod, { periodId ->
-                selectedPeriod = periodId
-                onPeriodSelected(periodId)
-            }, modifier, isRefreshing = true)
-        } ?: LoadingScreen(R.string.student_attendance_loading, modifier)
-        is StudentAttendanceUiState.Success -> {
-            val effectivePeriod = selectedPeriod ?: if (state.snapshotStatus.offline) state.attendance.periods.singleOrNull()?.id else null
-            AttendanceContent(state.attendance, state.snapshotStatus, effectivePeriod, { periodId ->
-                selectedPeriod = periodId
-                onPeriodSelected(periodId)
-            }, modifier)
+    var isRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(state) { if (state !is StudentAttendanceUiState.Loading) isRefreshing = false }
+    PullToRefreshBox(
+        isRefreshing = isRefreshing || state is StudentAttendanceUiState.Loading,
+        onRefresh = { isRefreshing = true; onRefresh(selectedPeriod) },
+        modifier = modifier.fillMaxSize().testTag("student-attendance-pull-refresh"),
+    ) {
+        when (state) {
+            StudentAttendanceUiState.Idle -> LoadingScreen(R.string.student_attendance_loading, Modifier.fillMaxSize())
+            is StudentAttendanceUiState.Loading -> state.previousAttendance?.let { attendance ->
+                val effectivePeriod = selectedPeriod ?: if (state.snapshotStatus.offline) attendance.periods.singleOrNull()?.id else null
+                AttendanceContent(attendance, state.snapshotStatus, effectivePeriod, { periodId ->
+                    selectedPeriod = periodId
+                    onPeriodSelected(periodId)
+                }, Modifier.fillMaxSize(), isRefreshing = true)
+            } ?: LoadingScreen(R.string.student_attendance_loading, Modifier.fillMaxSize())
+            is StudentAttendanceUiState.Success -> {
+                val effectivePeriod = selectedPeriod ?: if (state.snapshotStatus.offline) state.attendance.periods.singleOrNull()?.id else null
+                AttendanceContent(state.attendance, state.snapshotStatus, effectivePeriod, { periodId ->
+                    selectedPeriod = periodId
+                    onPeriodSelected(periodId)
+                }, Modifier.fillMaxSize())
+            }
+            is StudentAttendanceUiState.Empty -> AttendanceEmptyContent(
+                attendance = state.attendance,
+                snapshotStatus = state.snapshotStatus,
+                selectedPeriod = selectedPeriod ?: if (state.snapshotStatus.offline) state.attendance.periods.singleOrNull()?.id else null,
+                onPeriodSelected = { periodId ->
+                    selectedPeriod = periodId
+                    onPeriodSelected(periodId)
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+            else -> FailureScreen(state.attendanceFailureMessage(), R.string.nav_attendance, { onRetry(selectedPeriod) }, Modifier.fillMaxSize())
         }
-        is StudentAttendanceUiState.Empty -> AttendanceEmptyContent(
-            attendance = state.attendance,
-            snapshotStatus = state.snapshotStatus,
-            selectedPeriod = selectedPeriod ?: if (state.snapshotStatus.offline) state.attendance.periods.singleOrNull()?.id else null,
-            onPeriodSelected = { periodId ->
-                selectedPeriod = periodId
-                onPeriodSelected(periodId)
-            },
-            modifier = modifier
-        )
-        else -> FailureScreen(state.attendanceFailureMessage(), R.string.nav_attendance, { onRetry(selectedPeriod) }, modifier)
     }
 }
 

@@ -448,30 +448,32 @@ fun RolePortalScreen(
         MoreDestination
     } else currentDestination
 
-    LaunchedEffect(context.schoolId, currentDestination.title, showingMore) {
+    LaunchedEffect(user.id, context.schoolId, currentDestination.title, showingMore) {
         if (!showingMore && context.role == MobileRole.STUDENT && currentDestination.title == SubjectsDestination.title) {
-            studentDashboardViewModel?.loadSubjects(context)
+            studentDashboardViewModel?.loadSubjects(context, sessionUserId = user.id)
         }
         if (!showingMore && context.role == MobileRole.STUDENT && currentDestination.title == ScheduleDestination.title) {
-            studentDashboardViewModel?.loadSchedule(context)
+            studentDashboardViewModel?.loadSchedule(context, sessionUserId = user.id)
         }
         if (!showingMore && context.role == MobileRole.STUDENT && currentDestination.title == GradesDestination.title) {
-            studentDashboardViewModel?.loadGrades(context)
+            studentDashboardViewModel?.loadGrades(context, sessionUserId = user.id)
         }
         if (!showingMore && context.role == MobileRole.STUDENT && currentDestination.title == AttendanceDestination.title) {
-            studentDashboardViewModel?.loadAttendance(context)
+            studentDashboardViewModel?.loadAttendance(context, sessionUserId = user.id)
         }
     }
 
-    LaunchedEffect(connectivityRefreshRevision) {
+    LaunchedEffect(user.id, connectivityRefreshRevision) {
         if (connectivityRefreshRevision == 0L || context.role != MobileRole.STUDENT) return@LaunchedEffect
         val onlineContextVerified = studentDashboardViewModel?.confirmOnlineContext(validatedNetworkRevision) == true
         if (!onlineContextVerified) return@LaunchedEffect
         if (showingMore) return@LaunchedEffect
         when (currentDestination.title) {
-            SubjectsDestination.title -> studentDashboardViewModel?.loadSubjects(context)
-            ScheduleDestination.title -> studentDashboardViewModel?.loadSchedule(context)
-            AttendanceDestination.title -> studentDashboardViewModel?.refreshActiveAttendance(context)
+            HomeDestination.title -> studentDashboardViewModel?.refreshActiveDashboard(context, user.id)
+            SubjectsDestination.title -> studentDashboardViewModel?.loadSubjects(context, sessionUserId = user.id)
+            ScheduleDestination.title -> studentDashboardViewModel?.loadSchedule(context, sessionUserId = user.id)
+            GradesDestination.title -> studentDashboardViewModel?.refreshActiveGrades(context, user.id)
+            AttendanceDestination.title -> studentDashboardViewModel?.refreshActiveAttendance(context, user.id)
         }
     }
 
@@ -632,8 +634,8 @@ fun RolePortalScreen(
                 StudentDashboardScreen(
                     state = dashboardState,
                     institutionName = institution.schoolName,
-                    onRetry = { studentDashboardViewModel.load(context) },
-                    onRefresh = { studentDashboardViewModel.refresh(context) },
+                    onRetry = { studentDashboardViewModel.load(context, user.id) },
+                    onRefresh = { studentDashboardViewModel.refresh(context, user.id) },
                     modifier = Modifier.weight(1f)
                 )
             } else if (
@@ -647,15 +649,20 @@ fun RolePortalScreen(
                 StudentSubjectsScreen(
                     subjectsState = if (hideOffline) StudentSubjectsUiState.NetworkUnavailable else subjectsState,
                     detailState = if (hideOffline) StudentSubjectDetailUiState.Idle else detailState,
-                    onOpenSubject = { assignmentId -> studentDashboardViewModel.loadSubjectDetail(context, assignmentId) },
+                    onOpenSubject = { assignmentId -> studentDashboardViewModel.loadSubjectDetail(context, assignmentId, user.id) },
                     onBack = { studentDashboardViewModel.clearSubjectDetail() },
                     onRetrySubjects = {
                         if (offlineVerificationRequired || subjectsState == StudentSubjectsUiState.NetworkUnavailable) {
                             onRetryConnection()
-                        } else studentDashboardViewModel.loadSubjects(context)
+                        } else studentDashboardViewModel.loadSubjects(context, user.id)
                     },
-                    onRetry = { assignmentId -> studentDashboardViewModel.loadSubjectDetail(context, assignmentId) },
-                    modifier = Modifier.weight(1f)
+                    onRetry = { assignmentId -> studentDashboardViewModel.loadSubjectDetail(context, assignmentId, user.id) },
+                    modifier = Modifier.weight(1f),
+                    onRefresh = {
+                        if (offlineVerificationRequired || subjectsState == StudentSubjectsUiState.NetworkUnavailable) {
+                            onRetryConnection()
+                        } else studentDashboardViewModel.loadSubjects(context, user.id)
+                    },
                 )
             } else if (
                 !showingMore && context.role == MobileRole.STUDENT &&
@@ -669,10 +676,15 @@ fun RolePortalScreen(
                     onRetry = {
                         if (offlineVerificationRequired || scheduleState == StudentScheduleUiState.NetworkUnavailable) {
                             onRetryConnection()
-                        } else studentDashboardViewModel.loadSchedule(context)
+                        } else studentDashboardViewModel.loadSchedule(context, user.id)
                     },
                     onClear = studentDashboardViewModel::clearSchedule,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    onRefresh = {
+                        if (offlineVerificationRequired || scheduleState == StudentScheduleUiState.NetworkUnavailable) {
+                            onRetryConnection()
+                        } else studentDashboardViewModel.loadSchedule(context, user.id)
+                    },
                 )
             } else if (
                 !showingMore && context.role == MobileRole.STUDENT &&
@@ -681,10 +693,11 @@ fun RolePortalScreen(
                 val gradesState by studentDashboardViewModel.gradesState.collectAsState()
                 StudentGradesScreen(
                     state = gradesState,
-                    selectionScopeKey = "${context.schoolId}:${context.role.name}",
-                    onPeriodSelected = { periodId -> studentDashboardViewModel.loadGrades(context, periodId) },
-                    onRetry = { periodId -> studentDashboardViewModel.loadGrades(context, periodId) },
-                    modifier = Modifier.weight(1f)
+                    selectionScopeKey = "${user.id}:${context.schoolId}:${context.role.name}",
+                    onPeriodSelected = { periodId -> studentDashboardViewModel.loadGrades(context, periodId, user.id) },
+                    onRetry = { periodId -> studentDashboardViewModel.loadGrades(context, periodId, user.id) },
+                    modifier = Modifier.weight(1f),
+                    onRefresh = { periodId -> studentDashboardViewModel.loadGrades(context, periodId, user.id) },
                 )
             } else if (
                 !showingMore && context.role == MobileRole.STUDENT &&
@@ -693,10 +706,11 @@ fun RolePortalScreen(
                 val attendanceState by studentDashboardViewModel.attendanceState.collectAsState()
                 StudentAttendanceScreen(
                     state = attendanceState,
-                    selectionScopeKey = "${context.schoolId}:${context.role.name}",
-                    onPeriodSelected = { periodId -> studentDashboardViewModel.loadAttendance(context, periodId) },
-                    onRetry = { periodId -> studentDashboardViewModel.loadAttendance(context, periodId) },
-                    modifier = Modifier.weight(1f)
+                    selectionScopeKey = "${user.id}:${context.schoolId}:${context.role.name}",
+                    onPeriodSelected = { periodId -> studentDashboardViewModel.loadAttendance(context, periodId, user.id) },
+                    onRetry = { periodId -> studentDashboardViewModel.loadAttendance(context, periodId, user.id) },
+                    modifier = Modifier.weight(1f),
+                    onRefresh = { periodId -> studentDashboardViewModel.loadAttendance(context, periodId, user.id) },
                 )
             } else {
                 Card(
