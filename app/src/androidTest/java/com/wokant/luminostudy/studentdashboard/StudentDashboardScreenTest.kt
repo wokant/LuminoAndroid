@@ -663,7 +663,7 @@ class StudentDashboardScreenTest {
                 )
             }
         }
-        compose.runOnIdle { dashboardViewModel.load(context) }
+        compose.runOnIdle { dashboardViewModel.load(context, user.id) }
         compose.waitUntil(timeoutMillis = 5_000) {
             repository.loadCount == 1 && dashboardViewModel.state.value is StudentDashboardUiState.Success
         }

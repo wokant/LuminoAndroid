@@ -28,6 +28,64 @@ val isolatedPhysicalLiveRunner = providers.gradleProperty("luminoSp02PhysicalLiv
     .map(String::toBooleanStrict)
     .orElse(false)
     .get()
+val syntheticQaVariantEnabled = providers.gradleProperty("luminoSp03QaIsolation")
+    .map(String::toBooleanStrict)
+    .orElse(false)
+    .get()
+val requestedTaskNames = gradle.startParameter.taskNames.map { it.substringAfterLast(':') }.toSet()
+val devQaTaskAllowlist = setOf(
+    "processDevQaManifest",
+    "processDevQaAndroidTestManifest",
+    "compileDevQaKotlin",
+    "compileDevQaAndroidTestKotlin",
+    "assembleDevQa",
+    "assembleDevQaAndroidTest",
+    "installDevQa",
+    "installDevQaAndroidTest",
+    "connectedDevQaAndroidTest",
+)
+val devQaTestClassAllowlist = setOf(
+    "com.wokant.luminostudy.Mob23ContextScreensTest#teacherUsesShortTabLabelAndFullGradesScreenTitle",
+    "com.wokant.luminostudy.Mob23ContextScreensTest#portalContextActionsAreGroupedInAccessibleMenuAndConfirmLogoutAll",
+    "com.wokant.luminostudy.studentdashboard.StudentDashboardScreenTest#loadingEmptyAndErrorStatesAreVisibleAndErrorCanRetry",
+    "com.wokant.luminostudy.studentdashboard.StudentDashboardScreenTest#rolePortalPhysicalPullRefreshReloadsThroughDashboardViewModel",
+    "com.wokant.luminostudy.studentdashboard.StudentAcademicScreensAcceptanceTest#scheduleStatesAndDayControlsAreAccessibleAndOperable",
+    "com.wokant.luminostudy.studentdashboard.StudentAcademicScreensAcceptanceTest#gradesStatesAndPeriodFilterAreAccessibleAndRetryable",
+    "com.wokant.luminostudy.studentdashboard.StudentAcademicScreensAcceptanceTest#attendanceStatesAndPeriodFilterAreAccessibleAndRetryable",
+)
+val targetingDevQa = requestedTaskNames.any { it.contains("DevQa") }
+
+if (targetingDevQa || syntheticQaVariantEnabled) {
+    require(targetingDevQa && syntheticQaVariantEnabled) {
+        "The devQa variant requires -PluminoSp03QaIsolation=true and may only be used by its explicit task allowlist."
+    }
+    require(requestedTaskNames.isNotEmpty() && requestedTaskNames.all(devQaTaskAllowlist::contains)) {
+        "The devQa variant is limited to manifest processing, compilation, assemble, install, and connected UI-test tasks."
+    }
+    require(!isolatedPhysicalTestPackage && !isolatedPhysicalLiveRunner && isolatedPhysicalTestApplicationIdSuffix.isEmpty()) {
+        "The devQa variant cannot combine with LS-SP02-05 physical-test package overrides."
+    }
+    val qaApiUri = URI(developmentApiUrl)
+    require(
+        qaApiUri.scheme == "http" &&
+            qaApiUri.host == "10.0.2.2" &&
+            qaApiUri.port == 3215 &&
+            qaApiUri.rawUserInfo == null &&
+            qaApiUri.rawQuery == null &&
+            qaApiUri.rawFragment == null &&
+            qaApiUri.rawPath == "/api/v1/",
+    ) {
+        "The devQa variant requires the synthetic emulator bridge http://10.0.2.2:3215/api/v1/."
+    }
+    if (requestedTaskNames.contains("connectedDevQaAndroidTest")) {
+        val requestedClasses = gradle.startParameter.projectProperties[
+            "android.testInstrumentationRunnerArguments.class"
+        ]?.split(',')?.map(String::trim)?.toSet().orEmpty()
+        require(requestedClasses.isNotEmpty() && requestedClasses.all(devQaTestClassAllowlist::contains)) {
+            "devQa connected tests are restricted to the approved synthetic Compose screen test methods."
+        }
+    }
+}
 
 require(!isolatedPhysicalLiveRunner || isolatedPhysicalTestPackage) {
     "luminoSp02PhysicalLiveRunner=true requires the isolated synthetic package."
@@ -98,6 +156,12 @@ android {
     }
 
     buildTypes {
+        create("qa") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".qa"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("debug")
+        }
         release {
             optimization {
                 enable = true
@@ -117,6 +181,28 @@ android {
     if (isolatedPhysicalTestPackage) {
         val physicalResources = sourceSets.maybeCreate("devDebug").res
         physicalResources.directories.add("src/devPhysical/res")
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().all()) { variantBuilder ->
+        if (variantBuilder.name == "stagingQa" || variantBuilder.name == "productionQa") {
+            variantBuilder.enable = false
+        }
+        if (variantBuilder.name == "devQa") {
+            requireNotNull(variantBuilder.deviceTests["AndroidTest"]) {
+                "The devQa variant requires the AndroidTest component."
+            }.enable = true
+        }
+    }
+
+    onVariants(selector().withBuildType("qa")) { variant ->
+        require(variant.name == "devQa") { "The qa build type is only valid for the dev flavor." }
+        variant.applicationId.set("com.wokant.luminostudy.dev.qa")
+        val androidTest = requireNotNull(variant.deviceTests["AndroidTest"] as? com.android.build.api.variant.AndroidTest) {
+            "The devQa variant requires androidTest."
+        }
+        androidTest.applicationId.set("com.wokant.luminostudy.dev.qa.test")
     }
 }
 
@@ -153,4 +239,5 @@ dependencies {
     androidTestImplementation(libs.mockwebserver)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    add("qaImplementation", libs.androidx.compose.ui.test.manifest)
 }
