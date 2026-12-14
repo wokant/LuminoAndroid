@@ -17,11 +17,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -333,6 +336,46 @@ class MobileContextViewModelTest {
 
         assertEquals(MobileContextUiState.Portal(fresh, MobileContext("school-b", MobileRole.TEACHER)), viewModel.state.value)
         assertEquals(MobileContext("school-b", MobileRole.TEACHER), store.read(initial.id))
+    }
+
+    @Test
+    fun contextChangeCancelsConnectivityRevalidationAlreadyInFlight() = runTest(dispatcherRule.dispatcher) {
+        val profile = user(membership("school-a", MobileRole.STUDENT, MobileRole.TEACHER))
+        val selected = MobileContext("school-a", MobileRole.STUDENT)
+        val events = ConnectivityRestorationEvents().apply {
+            initialize(currentNetworkKey = null, isValidated = false)
+        }
+        val repository = FakeAuthRepository(profile)
+        val staleResponse = CompletableDeferred<SessionUser>()
+        val cancelledRefreshes = mutableListOf<Int>()
+        repository.refreshHandler = { call ->
+            if (call == 1) {
+                try {
+                    staleResponse.await()
+                } finally {
+                    if (!currentCoroutineContext().isActive) cancelledRefreshes += call
+                }
+            } else profile
+        }
+        val store = FakeMobileContextStore().apply { write(profile.id, selected) }
+        val viewModel = MobileContextViewModel(repository, store, connectivityRestorationEvents = events)
+        advanceUntilIdle()
+
+        events.onAvailable(networkKey = 101, isValidated = true)
+        runCurrent()
+        assertEquals(1, repository.refreshCalls)
+
+        viewModel.changeRole()
+        advanceUntilIdle()
+
+        assertEquals("The in-flight reconnection revalidation must be cancelled at a context boundary", listOf(1), cancelledRefreshes)
+        assertTrue(viewModel.state.value is MobileContextUiState.Roles)
+        viewModel.chooseRole(MobileRole.TEACHER)
+        advanceUntilIdle()
+
+        val portal = viewModel.state.value as MobileContextUiState.Portal
+        assertEquals(MobileContext("school-a", MobileRole.TEACHER), portal.context)
+        assertEquals(MobileContext("school-a", MobileRole.TEACHER), store.read(profile.id))
     }
 
     private class FakeAuthRepository(initial: SessionUser?) : AuthRepository {
