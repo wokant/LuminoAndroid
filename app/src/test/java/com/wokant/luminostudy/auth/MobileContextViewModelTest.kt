@@ -378,6 +378,49 @@ class MobileContextViewModelTest {
         assertEquals(MobileContext("school-a", MobileRole.TEACHER), store.read(profile.id))
     }
 
+    @Test
+    fun identityChangeDuringSuspendedConnectivityRevalidationDiscardsStaleProfile() = runTest(dispatcherRule.dispatcher) {
+        val userA = user(membership("school-a", MobileRole.STUDENT))
+        val userB = user(membership("school-b", MobileRole.GUARDIAN)).copy(
+            id = "synthetic-user-b",
+            email = "synthetic-b@example.test",
+        )
+        val events = ConnectivityRestorationEvents().apply {
+            initialize(currentNetworkKey = null, isValidated = false)
+        }
+        val repository = FakeAuthRepository(userA)
+        val staleProfile = CompletableDeferred<SessionUser>()
+        repository.refreshHandler = { call ->
+            if (call == 1) withContext(NonCancellable) { staleProfile.await() } else userB
+        }
+        val store = FakeMobileContextStore()
+        val viewModel = MobileContextViewModel(repository, store, connectivityRestorationEvents = events)
+        advanceUntilIdle()
+        val initialPortal = viewModel.state.value as MobileContextUiState.Portal
+        assertEquals(userA.id, initialPortal.user.id)
+        assertEquals(MobileContext("school-a", MobileRole.STUDENT), initialPortal.context)
+
+        events.onAvailable(networkKey = 202, isValidated = true)
+        runCurrent()
+        assertEquals("Connectivity restoration must start a fresh profile validation", 1, repository.refreshCalls)
+
+        repository.session.value = userB
+        advanceUntilIdle()
+        val replacementPortal = viewModel.state.value as MobileContextUiState.Portal
+        assertEquals(userB.id, replacementPortal.user.id)
+        assertEquals(MobileContext("school-b", MobileRole.GUARDIAN), replacementPortal.context)
+        assertEquals(MobileContext("school-b", MobileRole.GUARDIAN), store.read(userB.id))
+
+        staleProfile.complete(userA)
+        advanceUntilIdle()
+
+        assertEquals("A late profile from the previous identity must not replace the active portal", userB.id,
+            (viewModel.state.value as MobileContextUiState.Portal).user.id)
+        assertEquals(MobileContext("school-b", MobileRole.GUARDIAN),
+            (viewModel.state.value as MobileContextUiState.Portal).context)
+        assertEquals(MobileContext("school-b", MobileRole.GUARDIAN), store.read(userB.id))
+    }
+
     private class FakeAuthRepository(initial: SessionUser?) : AuthRepository {
         override val session = MutableStateFlow(initial)
         var refreshedProfile: SessionUser = initial ?: SessionUser(
