@@ -80,8 +80,10 @@ class MobileContextViewModel @Inject constructor(
         }
         viewModelScope.launch {
             authRepository.session.collectLatest { user ->
+                val userChanged = user?.id != currentUserId
                 val requestGeneration = generation.incrementAndGet()
                 selectionJob?.cancel()
+                if (userChanged) connectivityRefreshJob?.cancel()
                 if (user == null) {
                     val previousUserId = currentUserId
                     currentUserId = null
@@ -235,6 +237,7 @@ class MobileContextViewModel @Inject constructor(
         }
         val requestGeneration = generation.incrementAndGet()
         selectionJob?.cancel()
+        connectivityRefreshJob?.cancel()
         offlineGrantCoordinator.clearContext()
         contextStore.clear()
         mutableState.value = MobileContextUiState.Loading
