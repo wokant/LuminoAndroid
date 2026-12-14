@@ -1,7 +1,7 @@
-package com.wokant.luminostudy.studentdashboard.presentation
-import androidx.compose.ui.tooling.preview.Preview
-import com.wokant.luminostudy.preview.AcademicPreviewFixtures
-import com.wokant.luminostudy.preview.PreviewFrame
+package com.wokant.luminostudy.features.student.schedule.presentation
+import com.wokant.luminostudy.features.contextselection.presentation.ConnectionRequiredScreen
+import com.wokant.luminostudy.features.student.shared.presentation.OfflineSnapshotStatusLabel
+import com.wokant.luminostudy.features.student.shared.presentation.StudentDashboardFormatting
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -37,7 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.wokant.luminostudy.R
-import com.wokant.luminostudy.auth.presentation.ConnectionRequiredScreen
+import com.wokant.luminostudy.features.contextselection.presentation.ConnectionRequiredScreen
 import com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotStatus
 import com.wokant.luminostudy.studentdashboard.domain.DashboardScheduleItem
 import java.time.LocalDate
@@ -199,35 +199,4 @@ private fun ScheduleFailure(state: StudentScheduleUiState, onRetry: () -> Unit, 
             Text(stringResource(R.string.retry))
         }
     }
-}
-
-@Preview(name = "Horarios · contenido offline", locale = "es", showBackground = true)
-@Preview(name = "Horarios · oscuro · EN", locale = "en", uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES, showBackground = true)
-@Composable
-private fun ScheduleOfflinePreview() = PreviewFrame {
-    StudentScheduleScreen(StudentScheduleUiState.Success(AcademicPreviewFixtures.dashboard.schedule, AcademicPreviewFixtures.snapshotStatus), {}, {})
-}
-
-@Preview(name = "Horarios · carga", locale = "es", showBackground = true)
-@Composable
-private fun ScheduleLoadingPreview() = PreviewFrame {
-    StudentScheduleScreen(StudentScheduleUiState.Loading, {}, {})
-}
-
-@Preview(name = "Horarios · vacío", locale = "en", showBackground = true)
-@Composable
-private fun ScheduleEmptyPreview() = PreviewFrame {
-    StudentScheduleScreen(StudentScheduleUiState.Empty, {}, {})
-}
-
-@Preview(name = "Horarios · conexión requerida", locale = "es", showBackground = true)
-@Composable
-private fun ScheduleConnectionRequiredPreview() = PreviewFrame {
-    StudentScheduleScreen(StudentScheduleUiState.NetworkUnavailable, {}, {})
-}
-
-@Preview(name = "Horarios · error recuperable", locale = "en", showBackground = true)
-@Composable
-private fun ScheduleErrorPreview() = PreviewFrame {
-    StudentScheduleScreen(StudentScheduleUiState.RequestFailed, {}, {})
 }

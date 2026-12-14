@@ -1,5 +1,6 @@
 package com.wokant.luminostudy.studentdashboard
 
+import com.wokant.luminostudy.features.student.schedule.presentation.StudentScheduleUiState
 import com.wokant.luminostudy.auth.domain.model.MobileContext
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.studentdashboard.domain.LoadStudentDashboard
@@ -18,10 +19,10 @@ import com.wokant.luminostudy.studentdashboard.domain.StudentGradeItem
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters
 import com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotResult
 import com.wokant.luminostudy.network.ConnectivityRestorationEvents
-import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardUiState
-import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectsUiState
-import com.wokant.luminostudy.studentdashboard.presentation.StudentGradesUiState
-import com.wokant.luminostudy.studentdashboard.presentation.StudentAttendanceUiState
+import com.wokant.luminostudy.features.student.dashboard.presentation.StudentDashboardUiState
+import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectsUiState
+import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesUiState
+import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceUiState
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -135,7 +136,7 @@ class StudentDashboardViewModelTest {
         advanceUntilIdle()
 
         assertEquals(StudentSubjectsUiState.Empty, viewModel.subjectsState.value)
-        assertEquals(com.wokant.luminostudy.studentdashboard.presentation.StudentScheduleUiState.Empty, viewModel.scheduleState.value)
+        assertEquals(com.wokant.luminostudy.features.student.schedule.presentation.StudentScheduleUiState.Empty, viewModel.scheduleState.value)
         assertTrue(viewModel.gradesState.value is StudentGradesUiState.Empty)
         assertTrue(viewModel.attendanceState.value is StudentAttendanceUiState.Empty)
     }

@@ -1,7 +1,7 @@
 package com.wokant.luminostudy.studentdashboard
 
-import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardFormatting
-import com.wokant.luminostudy.studentdashboard.presentation.formatAttendanceCivilDate
+import com.wokant.luminostudy.features.student.shared.presentation.StudentDashboardFormatting
+import com.wokant.luminostudy.features.student.shared.presentation.formatAttendanceCivilDate
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId

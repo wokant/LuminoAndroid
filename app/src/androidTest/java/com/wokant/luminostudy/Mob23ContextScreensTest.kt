@@ -1,5 +1,7 @@
 package com.wokant.luminostudy
 
+import com.wokant.luminostudy.features.contextselection.presentation.InstitutionSelectionScreen
+import com.wokant.luminostudy.features.contextselection.presentation.RoleSelectionScreen
 import android.content.ContentValues
 import android.content.Context
 import android.content.res.Configuration
@@ -32,10 +34,10 @@ import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
-import com.wokant.luminostudy.auth.presentation.InstitutionSelectionScreen
+import com.wokant.luminostudy.features.contextselection.presentation.InstitutionSelectionScreen
 import com.wokant.luminostudy.auth.presentation.LoginViewModel
 import com.wokant.luminostudy.auth.presentation.RolePortalScreen
-import com.wokant.luminostudy.auth.presentation.RoleSelectionScreen
+import com.wokant.luminostudy.features.contextselection.presentation.RoleSelectionScreen
 import com.wokant.luminostudy.ui.theme.LuminoStudyTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

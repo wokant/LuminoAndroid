@@ -9,6 +9,10 @@ import com.wokant.luminostudy.app.LuminoStudyApp
 import com.wokant.luminostudy.auth.presentation.LoginViewModel
 import com.wokant.luminostudy.auth.presentation.MobileContextViewModel
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
+import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectsViewModel
+import com.wokant.luminostudy.features.student.schedule.presentation.StudentScheduleViewModel
+import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesViewModel
+import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceViewModel
 import com.wokant.luminostudy.ui.theme.LuminoStudyTheme
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -17,6 +21,10 @@ class MainActivity : ComponentActivity() {
     private val loginViewModel: LoginViewModel by viewModels()
     private val contextViewModel: MobileContextViewModel by viewModels()
     private val studentDashboardViewModel: StudentDashboardViewModel by viewModels()
+    private val studentSubjectsViewModel: StudentSubjectsViewModel by viewModels()
+    private val studentScheduleViewModel: StudentScheduleViewModel by viewModels()
+    private val studentGradesViewModel: StudentGradesViewModel by viewModels()
+    private val studentAttendanceViewModel: StudentAttendanceViewModel by viewModels()
 
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(com.wokant.luminostudy.app.AppLocale.wrap(newBase))
@@ -25,6 +33,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         studentDashboardViewModel.recheckOfflineSnapshotAccess()
+        studentSubjectsViewModel.recheckOfflineSnapshotAccess()
+        studentScheduleViewModel.recheckOfflineSnapshotAccess()
+        studentGradesViewModel.recheckOfflineSnapshotAccess()
+        studentAttendanceViewModel.recheckOfflineSnapshotAccess()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -32,7 +44,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             LuminoStudyTheme {
-                LuminoStudyApp(loginViewModel, contextViewModel, studentDashboardViewModel)
+                LuminoStudyApp(
+                    loginViewModel,
+                    contextViewModel,
+                    studentDashboardViewModel,
+                    studentSubjectsViewModel,
+                    studentScheduleViewModel,
+                    studentGradesViewModel,
+                    studentAttendanceViewModel,
+                )
             }
         }
     }
