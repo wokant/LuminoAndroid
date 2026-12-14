@@ -74,6 +74,11 @@ class GuardianContextViewModel @Inject constructor(
         mutableState.value = content.copy(selectedChildId = child.studentId)
     }
 
+    fun clearSelectedChild() {
+        val content = mutableState.value as? GuardianContextUiState.Content ?: return
+        mutableState.value = content.copy(selectedChildId = null)
+    }
+
     fun clear() {
         generation.incrementAndGet()
         loadJob?.cancel()

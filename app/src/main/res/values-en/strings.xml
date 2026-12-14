@@ -64,6 +64,14 @@
     <string name="guardian_child_selected">Child selected for this session.</string>
     <string name="guardian_no_children">There are no active linked children for this institution.</string>
     <string name="guardian_context_error">Could not verify the institution and linked children.</string>
+    <string name="guardian_dashboard_title">Academic overview</string>
+    <string name="guardian_dashboard_loading">Loading the student\'s overview</string>
+    <string name="guardian_dashboard_selected_child">Selected child</string>
+    <string name="guardian_dashboard_academic_context">Academic year and class</string>
+    <string name="guardian_dashboard_progress">Progress by period</string>
+    <string name="guardian_dashboard_empty">No active enrollment or averages are available for this student.</string>
+    <string name="guardian_dashboard_error_message">We couldn\'t verify access to this student\'s information.</string>
+    <string name="guardian_change_child">Change child</string>
     <string name="profile_teacher">Teacher</string>
     <string name="change_institution">Change institution</string>
     <string name="change_profile">Change profile</string>

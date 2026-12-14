@@ -25,6 +25,20 @@ import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.presentation.LoginViewModel
 import com.wokant.luminostudy.auth.presentation.MobileContextViewModel
+import com.wokant.luminostudy.features.guardian.contextselection.domain.GuardianChild
+import com.wokant.luminostudy.features.guardian.contextselection.domain.GuardianContextRepository
+import com.wokant.luminostudy.features.guardian.contextselection.domain.GuardianMobileContext
+import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianContextUiState
+import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianContextViewModel
+import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardAcademicYear
+import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardClassroom
+import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardEnrollment
+import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardPeriodSummary
+import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardRepository
+import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardStudent
+import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianMobileDashboard
+import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardUiState
+import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardViewModel
 import com.wokant.luminostudy.studentdashboard.domain.LoadStudentDashboard
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboard
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
@@ -117,6 +131,71 @@ class Mob23NavigationTest {
         assertEquals(MobileContext("school-south", MobileRole.GUARDIAN), repository.contextStore.read(profile.id))
     }
 
+    @Test
+    fun changingAccountWithinGuardianPortalClearsDashboardBeforeLoadingNewContext() {
+        val guardian = sessionUser("guardian-a", "Guardian A")
+        val nextGuardian = sessionUser("guardian-b", "Guardian B")
+        val repository = GuardianSwitchAuthRepository(guardian)
+        val guardianContextViewModel = GuardianContextViewModel(object : GuardianContextRepository {
+            override suspend fun load(schoolId: String) = GuardianMobileContext(
+                schoolId = schoolId,
+                schoolName = "Synthetic School",
+                children = listOf(GuardianChild("child-a", "Synthetic", "Child")),
+            )
+        })
+        val dashboardViewModel = GuardianDashboardViewModel(object : GuardianDashboardRepository {
+            override suspend fun load(schoolId: String, studentId: String) = GuardianMobileDashboard(
+                student = GuardianDashboardStudent(studentId, "Synthetic", "Child"),
+                enrollment = GuardianDashboardEnrollment(
+                    GuardianDashboardAcademicYear("year", "2026", true),
+                    GuardianDashboardClassroom("9A", "9"),
+                ),
+                summary = listOf(GuardianDashboardPeriodSummary("term-1", "Term 1", "4.5")),
+            )
+        })
+        val loginViewModel = LoginViewModel(repository)
+        val contextViewModel = MobileContextViewModel(repository, repository.contextStore)
+        repository.contextStore.write(guardian.id, MobileContext("school-a", MobileRole.GUARDIAN))
+        repository.contextStore.write(nextGuardian.id, MobileContext("school-a", MobileRole.GUARDIAN))
+        val studentDashboardViewModel = StudentDashboardViewModel(
+            LoadStudentDashboard(NavigationFakeStudentDashboardRepository)
+        )
+
+        compose.setContent {
+            LuminoStudyTheme {
+                LuminoStudyApp(
+                    loginViewModel = loginViewModel,
+                    contextViewModel = contextViewModel,
+                    studentDashboardViewModel = studentDashboardViewModel,
+                    guardianContextViewModel = guardianContextViewModel,
+                    guardianDashboardViewModel = dashboardViewModel,
+                )
+            }
+        }
+
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Synthetic Child").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("guardian-child-child-a").performClick()
+        compose.waitUntil(5_000) { dashboardViewModel.state.value is GuardianDashboardUiState.Content }
+
+        repository.switchAccount(nextGuardian)
+
+        compose.waitUntil(5_000) {
+            dashboardViewModel.state.value == GuardianDashboardUiState.Hidden &&
+                guardianContextViewModel.stateFor(nextGuardian.id, "school-a") is GuardianContextUiState.Content
+        }
+        assertEquals(GuardianDashboardUiState.Hidden, dashboardViewModel.state.value)
+    }
+
+    private fun sessionUser(id: String, firstName: String) = SessionUser(
+        id = id,
+        email = "$id@example.test",
+        firstName = firstName,
+        lastName = "Synthetic",
+        memberships = listOf(SchoolMembership("school-a", "Synthetic School", setOf(MobileRole.GUARDIAN))),
+    )
+
     private class NavigationFakeAuthRepository(
         private val restoredProfile: SessionUser
     ) : AuthRepository {
@@ -154,6 +233,28 @@ class Mob23NavigationTest {
         override fun read(userId: String): MobileContext? = values[userId]
         override fun write(userId: String, context: MobileContext) { values[userId] = context }
         override fun clear() { values.clear() }
+    }
+
+    private class GuardianSwitchAuthRepository(
+        private var profile: SessionUser,
+    ) : AuthRepository {
+        override val session = MutableStateFlow<SessionUser?>(null)
+        val contextStore = NavigationFakeContextStore()
+
+        override suspend fun login(email: String, password: String): SessionUser = profile
+        override suspend fun restoreSession(): SessionUser = profile.also { session.value = it }
+        override suspend fun refreshProfile(): SessionUser = profile
+        override suspend fun logout(): LogoutOutcome {
+            session.value = null
+            contextStore.clear()
+            return LogoutOutcome.REMOTE_REVOCATION_CONFIRMED
+        }
+        override suspend fun logoutAll(): Boolean = true
+
+        fun switchAccount(nextProfile: SessionUser) {
+            profile = nextProfile
+            session.value = nextProfile
+        }
     }
 
     private object NavigationFakeStudentDashboardRepository : StudentDashboardRepository {
