@@ -67,6 +67,11 @@
     <string name="no_authorized_mobile_context">No hay una institución activa ni un perfil móvil autorizado para esta cuenta.</string>
     <string name="portal_role_format">Portal %1$s</string>
     <string name="portal_placeholder_message">El contenido autorizado de este espacio se integrará en fases posteriores.</string>
+    <string name="guardian_select_child_title">Selecciona un hijo</string>
+    <string name="guardian_context_loading">Verificando vínculos autorizados</string>
+    <string name="guardian_child_selected">Hijo seleccionado en esta sesión.</string>
+    <string name="guardian_no_children">No hay hijos vinculados activos para esta institución.</string>
+    <string name="guardian_context_error">No se pudo verificar la institución y los hijos vinculados.</string>
     <string name="portal_actions_accessibility">Acciones de %1$s</string>
     <string name="context_actions_heading">Contexto</string>
     <string name="session_actions_heading">Sesión</string>

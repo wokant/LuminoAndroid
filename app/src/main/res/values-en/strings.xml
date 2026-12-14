@@ -59,6 +59,11 @@
     <string name="role_option_accessibility">Open the %1$s portal. We will verify that this profile is still authorized.</string>
     <string name="profile_student">Student</string>
     <string name="profile_guardian">Parent/Guardian</string>
+    <string name="guardian_select_child_title">Select a child</string>
+    <string name="guardian_context_loading">Verifying authorized links</string>
+    <string name="guardian_child_selected">Child selected for this session.</string>
+    <string name="guardian_no_children">There are no active linked children for this institution.</string>
+    <string name="guardian_context_error">Could not verify the institution and linked children.</string>
     <string name="profile_teacher">Teacher</string>
     <string name="change_institution">Change institution</string>
     <string name="change_profile">Change profile</string>

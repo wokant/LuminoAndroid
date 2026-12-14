@@ -35,6 +35,9 @@ import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubj
 import com.wokant.luminostudy.features.student.schedule.presentation.StudentScheduleViewModel
 import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesViewModel
 import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceViewModel
+import com.wokant.luminostudy.auth.domain.model.MobileRole
+import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianContextViewModel
+import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianChildSelectionScreen
 import com.wokant.luminostudy.ui.splash.SplashScreen
 import kotlinx.coroutines.delay
 
@@ -47,6 +50,7 @@ fun LuminoStudyApp(
     studentScheduleViewModel: StudentScheduleViewModel? = null,
     studentGradesViewModel: StudentGradesViewModel? = null,
     studentAttendanceViewModel: StudentAttendanceViewModel? = null,
+    guardianContextViewModel: GuardianContextViewModel? = null,
 ) {
     val loginState by loginViewModel.state.collectAsState()
     val user by loginViewModel.session.collectAsState()
@@ -76,18 +80,30 @@ fun LuminoStudyApp(
     LaunchedEffect(portalContext?.user?.id, portalContext?.context) {
         val portal = portalContext
         if (portal == null) {
+            guardianContextViewModel?.clear()
             studentDashboardViewModel.clear()
             studentSubjectsViewModel?.clear()
             studentScheduleViewModel?.clear()
             studentGradesViewModel?.clear()
             studentAttendanceViewModel?.clear()
         } else {
-            studentDashboardViewModel.confirmOnlineContext(portal.validatedNetworkRevision)
-            studentSubjectsViewModel?.confirmOnlineContext(portal.validatedNetworkRevision)
-            studentScheduleViewModel?.confirmOnlineContext(portal.validatedNetworkRevision)
-            studentGradesViewModel?.confirmOnlineContext(portal.validatedNetworkRevision)
-            studentAttendanceViewModel?.confirmOnlineContext(portal.validatedNetworkRevision)
-            studentDashboardViewModel.load(portal.context, portal.user.id)
+            if (portal.context.role == MobileRole.GUARDIAN) {
+                guardianContextViewModel?.load(portal.user.id, portal.context.schoolId)
+            } else guardianContextViewModel?.clear()
+            if (portal.context.role == MobileRole.STUDENT) {
+                studentDashboardViewModel.confirmOnlineContext(portal.validatedNetworkRevision)
+                studentSubjectsViewModel?.confirmOnlineContext(portal.validatedNetworkRevision)
+                studentScheduleViewModel?.confirmOnlineContext(portal.validatedNetworkRevision)
+                studentGradesViewModel?.confirmOnlineContext(portal.validatedNetworkRevision)
+                studentAttendanceViewModel?.confirmOnlineContext(portal.validatedNetworkRevision)
+                studentDashboardViewModel.load(portal.context, portal.user.id)
+            } else {
+                studentDashboardViewModel.clear()
+                studentSubjectsViewModel?.clear()
+                studentScheduleViewModel?.clear()
+                studentGradesViewModel?.clear()
+                studentAttendanceViewModel?.clear()
+            }
         }
     }
 
@@ -127,6 +143,16 @@ fun LuminoStudyApp(
                 if (institution == null || portal.context.role !in institution.roles) {
                     MobileContextLoadingScreen()
                     LaunchedEffect(portal.context, institution) { contextViewModel.changeInstitution() }
+                } else if (portal.context.role == MobileRole.GUARDIAN && guardianContextViewModel != null) {
+                    GuardianChildSelectionScreen(
+                        viewModel = guardianContextViewModel,
+                        activeUserId = portal.user.id,
+                        activeSchoolId = portal.context.schoolId,
+                        onChangeInstitution = contextViewModel::changeInstitution,
+                        onChangeRole = contextViewModel::changeRole,
+                        onLogout = loginViewModel::logout,
+                        onRetry = { guardianContextViewModel.load(portal.user.id, portal.context.schoolId) },
+                    )
                 } else RolePortalScreen(
                     user = portal.user,
                     context = portal.context,
