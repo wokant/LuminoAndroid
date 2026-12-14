@@ -7,6 +7,10 @@ import com.wokant.luminostudy.auth.data.remote.ConfiguredSessionApi
 import com.wokant.luminostudy.auth.data.remote.SessionApi
 import com.wokant.luminostudy.studentdashboard.data.remote.ConfiguredStudentDashboardApi
 import com.wokant.luminostudy.studentdashboard.data.remote.StudentDashboardApi
+import com.wokant.luminostudy.features.guardian.contextselection.data.ConfiguredGuardianMobileContextApi
+import com.wokant.luminostudy.features.guardian.contextselection.data.GuardianMobileContextApi
+import com.wokant.luminostudy.features.guardian.contextselection.data.RemoteGuardianContextRepository
+import com.wokant.luminostudy.features.guardian.contextselection.domain.GuardianContextRepository
 import com.wokant.luminostudy.network.AuthTokenInterceptor
 import com.wokant.luminostudy.network.ApiBaseUrl
 import com.wokant.luminostudy.network.SessionAuthenticator
@@ -75,4 +79,17 @@ object NetworkModule {
         json: Json,
         @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>
     ): StudentDashboardApi = ConfiguredStudentDashboardApi(baseUrl, json, client)
+
+    @Provides
+    @Singleton
+    fun guardianMobileContextApi(
+        @Named("apiBaseUrl") baseUrl: String?,
+        json: Json,
+        @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>
+    ): GuardianMobileContextApi = ConfiguredGuardianMobileContextApi(baseUrl, json, client)
+
+    @Provides
+    @Singleton
+    fun guardianContextRepository(api: GuardianMobileContextApi): GuardianContextRepository =
+        RemoteGuardianContextRepository(api)
 }

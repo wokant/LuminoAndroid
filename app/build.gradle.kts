@@ -52,6 +52,7 @@ val devQaTestClassAllowlist = setOf(
     "com.wokant.luminostudy.studentdashboard.StudentAcademicScreensAcceptanceTest#scheduleStatesAndDayControlsAreAccessibleAndOperable",
     "com.wokant.luminostudy.studentdashboard.StudentAcademicScreensAcceptanceTest#gradesStatesAndPeriodFilterAreAccessibleAndRetryable",
     "com.wokant.luminostudy.studentdashboard.StudentAcademicScreensAcceptanceTest#attendanceStatesAndPeriodFilterAreAccessibleAndRetryable",
+    "com.wokant.luminostudy.features.guardian.contextselection.GuardianChildSelectionScreenTest#displaysOnlyReturnedChildrenAndKeepsSelectedChildInCompositionState",
 )
 val targetingDevQa = requestedTaskNames.any { it.contains("DevQa") }
 
