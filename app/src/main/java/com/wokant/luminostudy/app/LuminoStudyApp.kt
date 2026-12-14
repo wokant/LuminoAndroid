@@ -38,6 +38,7 @@ import com.wokant.luminostudy.features.student.attendance.presentation.StudentAt
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianContextViewModel
 import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianChildSelectionScreen
+import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardViewModel
 import com.wokant.luminostudy.ui.splash.SplashScreen
 import kotlinx.coroutines.delay
 
@@ -51,6 +52,7 @@ fun LuminoStudyApp(
     studentGradesViewModel: StudentGradesViewModel? = null,
     studentAttendanceViewModel: StudentAttendanceViewModel? = null,
     guardianContextViewModel: GuardianContextViewModel? = null,
+    guardianDashboardViewModel: GuardianDashboardViewModel? = null,
 ) {
     val loginState by loginViewModel.state.collectAsState()
     val user by loginViewModel.session.collectAsState()
@@ -81,6 +83,7 @@ fun LuminoStudyApp(
         val portal = portalContext
         if (portal == null) {
             guardianContextViewModel?.clear()
+            guardianDashboardViewModel?.clear()
             studentDashboardViewModel.clear()
             studentSubjectsViewModel?.clear()
             studentScheduleViewModel?.clear()
@@ -88,8 +91,12 @@ fun LuminoStudyApp(
             studentAttendanceViewModel?.clear()
         } else {
             if (portal.context.role == MobileRole.GUARDIAN) {
+                guardianDashboardViewModel?.clear()
                 guardianContextViewModel?.load(portal.user.id, portal.context.schoolId)
-            } else guardianContextViewModel?.clear()
+            } else {
+                guardianContextViewModel?.clear()
+                guardianDashboardViewModel?.clear()
+            }
             if (portal.context.role == MobileRole.STUDENT) {
                 studentDashboardViewModel.confirmOnlineContext(portal.validatedNetworkRevision)
                 studentSubjectsViewModel?.confirmOnlineContext(portal.validatedNetworkRevision)
@@ -143,11 +150,13 @@ fun LuminoStudyApp(
                 if (institution == null || portal.context.role !in institution.roles) {
                     MobileContextLoadingScreen()
                     LaunchedEffect(portal.context, institution) { contextViewModel.changeInstitution() }
-                } else if (portal.context.role == MobileRole.GUARDIAN && guardianContextViewModel != null) {
+                } else if (portal.context.role == MobileRole.GUARDIAN && guardianContextViewModel != null && guardianDashboardViewModel != null) {
                     GuardianChildSelectionScreen(
                         viewModel = guardianContextViewModel,
+                        dashboardViewModel = guardianDashboardViewModel,
                         activeUserId = portal.user.id,
                         activeSchoolId = portal.context.schoolId,
+                        institutionName = institution.schoolName,
                         onChangeInstitution = contextViewModel::changeInstitution,
                         onChangeRole = contextViewModel::changeRole,
                         onLogout = loginViewModel::logout,

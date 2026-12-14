@@ -72,6 +72,14 @@
     <string name="guardian_child_selected">Hijo seleccionado en esta sesión.</string>
     <string name="guardian_no_children">No hay hijos vinculados activos para esta institución.</string>
     <string name="guardian_context_error">No se pudo verificar la institución y los hijos vinculados.</string>
+    <string name="guardian_dashboard_title">Resumen académico</string>
+    <string name="guardian_dashboard_loading">Cargando el resumen del estudiante</string>
+    <string name="guardian_dashboard_selected_child">Estudiante seleccionado</string>
+    <string name="guardian_dashboard_academic_context">Año académico y curso</string>
+    <string name="guardian_dashboard_progress">Progreso por periodo</string>
+    <string name="guardian_dashboard_empty">No hay matrícula activa ni promedios disponibles para este estudiante.</string>
+    <string name="guardian_dashboard_error_message">No pudimos verificar el acceso a la información de este estudiante.</string>
+    <string name="guardian_change_child">Cambiar estudiante</string>
     <string name="portal_actions_accessibility">Acciones de %1$s</string>
     <string name="context_actions_heading">Contexto</string>
     <string name="session_actions_heading">Sesión</string>

@@ -14,6 +14,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -23,12 +24,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.wokant.luminostudy.R
 import com.wokant.luminostudy.features.guardian.contextselection.domain.GuardianChild
+import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardUiState
+import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardViewModel
+import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardScreen
 
 @Composable
 fun GuardianChildSelectionScreen(
     viewModel: GuardianContextViewModel,
+    dashboardViewModel: GuardianDashboardViewModel? = null,
     activeUserId: String,
     activeSchoolId: String,
+    institutionName: String = "",
     onChangeInstitution: () -> Unit,
     onChangeRole: () -> Unit,
     onLogout: () -> Unit,
@@ -38,6 +44,32 @@ fun GuardianChildSelectionScreen(
     val state = if (viewModel.stateFor(activeUserId, activeSchoolId) == GuardianContextUiState.Hidden) {
         GuardianContextUiState.Hidden
     } else currentState
+    if (state is GuardianContextUiState.Content && state.selectedChildId != null && dashboardViewModel != null) {
+        val child = state.context.children.firstOrNull { it.studentId == state.selectedChildId }
+        if (child == null) {
+            LaunchedEffect(state.selectedChildId) { viewModel.clearSelectedChild() }
+            GuardianContextLoadingContent()
+        } else {
+            val visibleDashboardState = dashboardViewModel.stateFor(activeUserId, activeSchoolId, child.studentId)
+            LaunchedEffect(activeUserId, activeSchoolId, child.studentId) {
+                dashboardViewModel.load(activeUserId, activeSchoolId, child.studentId)
+            }
+            GuardianDashboardScreen(
+                institutionName = institutionName,
+                state = if (visibleDashboardState == GuardianDashboardUiState.Hidden) GuardianDashboardUiState.Loading
+                else visibleDashboardState,
+                onChangeChild = {
+                    dashboardViewModel.clear()
+                    viewModel.clearSelectedChild()
+                },
+                onChangeInstitution = onChangeInstitution,
+                onChangeRole = onChangeRole,
+                onLogout = onLogout,
+                onRetry = { dashboardViewModel.load(activeUserId, activeSchoolId, child.studentId) },
+            )
+        }
+        return
+    }
     GuardianChildSelectionScreen(
         state = state,
         onSelectChild = viewModel::selectChild,
@@ -46,6 +78,14 @@ fun GuardianChildSelectionScreen(
         onLogout = onLogout,
         onRetry = onRetry,
     )
+}
+
+@Composable
+private fun GuardianContextLoadingContent() {
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        CircularProgressIndicator()
+        Text(stringResource(R.string.guardian_context_loading))
+    }
 }
 
 @Composable
