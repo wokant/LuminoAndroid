@@ -2,6 +2,7 @@ package com.wokant.luminostudy.auth.presentation
 
 import com.wokant.luminostudy.R
 import com.wokant.luminostudy.auth.domain.model.MobileRole
+import com.wokant.luminostudy.designsystem.components.ContextIcon
 
 /** A display route for the mobile shell; this is presentation policy, not authorization. */
 internal data class PortalDestination(

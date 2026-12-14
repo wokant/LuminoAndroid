@@ -1,5 +1,6 @@
 package com.wokant.luminostudy.studentdashboard
 
+import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesUiState
 import android.graphics.Bitmap
 import android.content.res.Configuration
 import java.io.File
@@ -48,8 +49,8 @@ import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceSummary
 import com.wokant.luminostudy.studentdashboard.domain.AcademicSnapshotResult
 import com.wokant.luminostudy.studentdashboard.domain.LoadStudentDashboard
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
-import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardScreen
-import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardUiState
+import com.wokant.luminostudy.features.student.dashboard.presentation.StudentDashboardScreen
+import com.wokant.luminostudy.features.student.dashboard.presentation.StudentDashboardUiState
 import com.wokant.luminostudy.auth.domain.AuthRepository
 import com.wokant.luminostudy.auth.domain.model.LogoutOutcome
 import com.wokant.luminostudy.auth.domain.model.MobileRole
@@ -472,7 +473,7 @@ class StudentDashboardScreenTest {
         compose.onNodeWithText(gradesLabel).performClick()
         compose.waitUntil(timeoutMillis = 5_000) {
             repository.gradePeriods == listOf(null) &&
-                (viewModel.gradesState.value as? com.wokant.luminostudy.studentdashboard.presentation.StudentGradesUiState.Success)
+                (viewModel.gradesState.value as? com.wokant.luminostudy.features.student.grades.presentation.StudentGradesUiState.Success)
                     ?.grades?.items?.singleOrNull()?.assessmentName == "Synthetic assessment v1"
         }
 
@@ -480,14 +481,14 @@ class StudentDashboardScreenTest {
         compose.onNodeWithText("Synthetic period").performClick()
         compose.waitUntil(timeoutMillis = 5_000) {
             repository.gradePeriods == listOf(null, "period-synthetic") &&
-                (viewModel.gradesState.value as? com.wokant.luminostudy.studentdashboard.presentation.StudentGradesUiState.Success)
+                (viewModel.gradesState.value as? com.wokant.luminostudy.features.student.grades.presentation.StudentGradesUiState.Success)
                     ?.grades?.items?.singleOrNull()?.assessmentName == "Synthetic assessment v2"
         }
 
         compose.runOnIdle { reconnectRevision = 1L }
         compose.waitUntil(timeoutMillis = 5_000) {
             repository.gradePeriods == listOf(null, "period-synthetic", "period-synthetic") &&
-                (viewModel.gradesState.value as? com.wokant.luminostudy.studentdashboard.presentation.StudentGradesUiState.Success)
+                (viewModel.gradesState.value as? com.wokant.luminostudy.features.student.grades.presentation.StudentGradesUiState.Success)
                     ?.grades?.items?.singleOrNull()?.assessmentName == "Synthetic assessment v3"
         }
         compose.waitForIdle()

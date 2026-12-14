@@ -1,5 +1,6 @@
 package com.wokant.luminostudy.auth.presentation
 
+import com.wokant.luminostudy.designsystem.components.ContextGlyph
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -25,16 +26,20 @@ import com.wokant.luminostudy.R
 import com.wokant.luminostudy.auth.domain.model.MobileContext
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SessionUser
-import com.wokant.luminostudy.studentdashboard.presentation.StudentAttendanceScreen
-import com.wokant.luminostudy.studentdashboard.presentation.StudentAttendanceUiState
-import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardScreen
+import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceScreen
+import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceUiState
+import com.wokant.luminostudy.features.student.dashboard.presentation.StudentDashboardScreen
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
-import com.wokant.luminostudy.studentdashboard.presentation.StudentGradesScreen
-import com.wokant.luminostudy.studentdashboard.presentation.StudentScheduleScreen
-import com.wokant.luminostudy.studentdashboard.presentation.StudentScheduleUiState
-import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectDetailUiState
-import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectsScreen
-import com.wokant.luminostudy.studentdashboard.presentation.StudentSubjectsUiState
+import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesScreen
+import com.wokant.luminostudy.features.student.schedule.presentation.StudentScheduleScreen
+import com.wokant.luminostudy.features.student.schedule.presentation.StudentScheduleUiState
+import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectDetailUiState
+import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectsScreen
+import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectsUiState
+import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectsViewModel
+import com.wokant.luminostudy.features.student.schedule.presentation.StudentScheduleViewModel
+import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesViewModel
+import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceViewModel
 
 /** Renders feature content for a selected portal destination, keeping feature state wiring out of the shell. */
 @Composable
@@ -44,6 +49,10 @@ internal fun StudentPortalDestinationContent(
     institutionName: String,
     destination: PortalDestination,
     viewModel: StudentDashboardViewModel?,
+    subjectsViewModel: StudentSubjectsViewModel?,
+    scheduleViewModel: StudentScheduleViewModel?,
+    gradesViewModel: StudentGradesViewModel?,
+    attendanceViewModel: StudentAttendanceViewModel?,
     offlineVerificationRequired: Boolean,
     onRetryConnection: () -> Unit,
     modifier: Modifier,
@@ -60,6 +69,68 @@ internal fun StudentPortalDestinationContent(
                 modifier = modifier,
             )
         }
+        studentViewModel != null && destination.title == MobilePortalNavigation.subjects.title && subjectsViewModel != null -> {
+            val state by subjectsViewModel.state.collectAsState()
+            val detailState by subjectsViewModel.detailState.collectAsState()
+            val hideOffline = offlineVerificationRequired &&
+                (state as? StudentSubjectsUiState.Success)?.snapshotStatus?.offline == true
+            StudentSubjectsScreen(
+                subjectsState = if (hideOffline) StudentSubjectsUiState.NetworkUnavailable else state,
+                detailState = if (hideOffline) StudentSubjectDetailUiState.Idle else detailState,
+                onOpenSubject = { id -> subjectsViewModel.loadDetail(context, id, user.id) },
+                onBack = subjectsViewModel::clearDetail,
+                onRetrySubjects = {
+                    if (offlineVerificationRequired || state == StudentSubjectsUiState.NetworkUnavailable) onRetryConnection()
+                    else subjectsViewModel.load(context, user.id)
+                },
+                onRetry = { id -> subjectsViewModel.loadDetail(context, id, user.id) },
+                modifier = modifier,
+                onRefresh = {
+                    if (offlineVerificationRequired || state == StudentSubjectsUiState.NetworkUnavailable) onRetryConnection()
+                    else subjectsViewModel.refresh(context, user.id)
+                },
+            )
+        }
+        studentViewModel != null && destination.title == MobilePortalNavigation.schedule.title && scheduleViewModel != null -> {
+            val state by scheduleViewModel.state.collectAsState()
+            val hideOffline = offlineVerificationRequired &&
+                (state as? StudentScheduleUiState.Success)?.snapshotStatus?.offline == true
+            StudentScheduleScreen(
+                state = if (hideOffline) StudentScheduleUiState.NetworkUnavailable else state,
+                onRetry = {
+                    if (offlineVerificationRequired || state == StudentScheduleUiState.NetworkUnavailable) onRetryConnection()
+                    else scheduleViewModel.load(context, user.id)
+                },
+                onClear = scheduleViewModel::clear,
+                modifier = modifier,
+                onRefresh = {
+                    if (offlineVerificationRequired || state == StudentScheduleUiState.NetworkUnavailable) onRetryConnection()
+                    else scheduleViewModel.load(context, user.id)
+                },
+            )
+        }
+        studentViewModel != null && destination.title == MobilePortalNavigation.grades.title && gradesViewModel != null -> {
+            val state by gradesViewModel.state.collectAsState()
+            StudentGradesScreen(
+                state = state,
+                selectionScopeKey = "${user.id}:${context.schoolId}:${context.role.name}",
+                onPeriodSelected = { gradesViewModel.load(context, it, user.id) },
+                onRetry = { gradesViewModel.load(context, it, user.id) },
+                modifier = modifier,
+                onRefresh = { gradesViewModel.load(context, it, user.id) },
+            )
+        }
+        studentViewModel != null && destination.title == MobilePortalNavigation.attendance.title && attendanceViewModel != null -> {
+            val state by attendanceViewModel.state.collectAsState()
+            StudentAttendanceScreen(
+                state = state,
+                selectionScopeKey = "${user.id}:${context.schoolId}:${context.role.name}",
+                onPeriodSelected = { attendanceViewModel.load(context, it, user.id) },
+                onRetry = { attendanceViewModel.load(context, it, user.id) },
+                modifier = modifier,
+                onRefresh = { attendanceViewModel.load(context, it, user.id) },
+            )
+        }
         studentViewModel != null && destination.title == MobilePortalNavigation.subjects.title -> {
             val state by studentViewModel.subjectsState.collectAsState()
             val detailState by studentViewModel.subjectDetailState.collectAsState()
@@ -68,13 +139,13 @@ internal fun StudentPortalDestinationContent(
             StudentSubjectsScreen(
                 subjectsState = if (hideOffline) StudentSubjectsUiState.NetworkUnavailable else state,
                 detailState = if (hideOffline) StudentSubjectDetailUiState.Idle else detailState,
-                onOpenSubject = { assignmentId -> studentViewModel.loadSubjectDetail(context, assignmentId, user.id) },
+                onOpenSubject = { id -> studentViewModel.loadSubjectDetail(context, id, user.id) },
                 onBack = studentViewModel::clearSubjectDetail,
                 onRetrySubjects = {
                     if (offlineVerificationRequired || state == StudentSubjectsUiState.NetworkUnavailable) onRetryConnection()
                     else studentViewModel.loadSubjects(context, user.id)
                 },
-                onRetry = { assignmentId -> studentViewModel.loadSubjectDetail(context, assignmentId, user.id) },
+                onRetry = { id -> studentViewModel.loadSubjectDetail(context, id, user.id) },
                 modifier = modifier,
                 onRefresh = {
                     if (offlineVerificationRequired || state == StudentSubjectsUiState.NetworkUnavailable) onRetryConnection()

@@ -1,4 +1,4 @@
-package com.wokant.luminostudy.studentdashboard.presentation
+package com.wokant.luminostudy.features.student.shared.presentation
 
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -54,9 +54,17 @@ internal object StudentDashboardFormatting {
             LocalTime.parse(raw).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale))
         } ?: value
 
+    fun attendanceCivilDate(value: String, locale: Locale): String {
+        val civilDate = runCatching { LocalDate.parse(value.take(10)) }.getOrNull() ?: return value
+        return civilDate.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))
+    }
+
     private fun localizedDateTime(locale: Locale) =
         DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale)
 
     private inline fun <T> parseOrOriginal(value: String, formatter: (String) -> T): T? =
         runCatching { formatter(value) }.getOrNull()
 }
+
+internal fun formatAttendanceCivilDate(value: String, locale: Locale): String =
+    StudentDashboardFormatting.attendanceCivilDate(value, locale)

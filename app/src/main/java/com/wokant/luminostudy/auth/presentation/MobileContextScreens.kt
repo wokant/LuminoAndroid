@@ -55,36 +55,23 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Assignment
 import androidx.compose.material.icons.automirrored.outlined.Logout
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.outlined.AccountBalanceWallet
-import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.material.icons.outlined.Assessment
-import androidx.compose.material.icons.outlined.BarChart
-import androidx.compose.material.icons.outlined.Business
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Event
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.HowToReg
-import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.Newspaper
-import androidx.compose.material.icons.outlined.NotificationsNone
-import androidx.compose.material.icons.outlined.People
-import androidx.compose.material.icons.outlined.PersonOff
 import androidx.compose.material.icons.outlined.School
-import androidx.compose.material.icons.outlined.Settings
 import com.wokant.luminostudy.R
 import com.wokant.luminostudy.auth.domain.model.MobileContext
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.domain.model.SchoolMembership
 import com.wokant.luminostudy.auth.domain.model.SessionUser
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
+import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectsViewModel
+import com.wokant.luminostudy.features.student.schedule.presentation.StudentScheduleViewModel
+import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesViewModel
+import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceViewModel
+import com.wokant.luminostudy.designsystem.components.ContextGlyph
+import com.wokant.luminostudy.designsystem.components.ContextIcon
+import com.wokant.luminostudy.features.contextselection.presentation.icon
+import com.wokant.luminostudy.features.contextselection.presentation.stringRes
 
 @Composable
 fun RolePortalScreen(
@@ -95,6 +82,10 @@ fun RolePortalScreen(
     onChangeInstitution: () -> Unit,
     onChangeRole: () -> Unit,
     studentDashboardViewModel: StudentDashboardViewModel? = null,
+    studentSubjectsViewModel: StudentSubjectsViewModel? = null,
+    studentScheduleViewModel: StudentScheduleViewModel? = null,
+    studentGradesViewModel: StudentGradesViewModel? = null,
+    studentAttendanceViewModel: StudentAttendanceViewModel? = null,
     connectivityRefreshRevision: Long = 0,
     validatedNetworkRevision: Long = 0,
     offlineVerificationRequired: Boolean = false,
@@ -116,30 +107,49 @@ fun RolePortalScreen(
 
     LaunchedEffect(user.id, context.schoolId, currentDestination.title, showingMore) {
         if (!showingMore && context.role == MobileRole.STUDENT && currentDestination.title == MobilePortalNavigation.subjects.title) {
-            studentDashboardViewModel?.loadSubjects(context, sessionUserId = user.id)
+            if (studentSubjectsViewModel != null) studentSubjectsViewModel.load(context, user.id)
+            else studentDashboardViewModel?.loadSubjects(context, sessionUserId = user.id)
         }
         if (!showingMore && context.role == MobileRole.STUDENT && currentDestination.title == MobilePortalNavigation.schedule.title) {
-            studentDashboardViewModel?.loadSchedule(context, sessionUserId = user.id)
+            if (studentScheduleViewModel != null) studentScheduleViewModel.load(context, user.id)
+            else studentDashboardViewModel?.loadSchedule(context, sessionUserId = user.id)
         }
         if (!showingMore && context.role == MobileRole.STUDENT && currentDestination.title == MobilePortalNavigation.grades.title) {
-            studentDashboardViewModel?.loadGrades(context, sessionUserId = user.id)
+            if (studentGradesViewModel != null) studentGradesViewModel.load(context, userId = user.id)
+            else studentDashboardViewModel?.loadGrades(context, sessionUserId = user.id)
         }
         if (!showingMore && context.role == MobileRole.STUDENT && currentDestination.title == MobilePortalNavigation.attendance.title) {
-            studentDashboardViewModel?.loadAttendance(context, sessionUserId = user.id)
+            if (studentAttendanceViewModel != null) studentAttendanceViewModel.load(context, userId = user.id)
+            else studentDashboardViewModel?.loadAttendance(context, sessionUserId = user.id)
         }
     }
 
     LaunchedEffect(user.id, connectivityRefreshRevision) {
         if (connectivityRefreshRevision == 0L || context.role != MobileRole.STUDENT) return@LaunchedEffect
-        val onlineContextVerified = studentDashboardViewModel?.confirmOnlineContext(validatedNetworkRevision) == true
+        val onlineContextVerified = when (currentDestination.title) {
+            MobilePortalNavigation.home.title -> studentDashboardViewModel?.confirmOnlineContext(validatedNetworkRevision) == true
+            MobilePortalNavigation.subjects.title -> studentSubjectsViewModel?.confirmOnlineContext(validatedNetworkRevision)
+                ?: (studentDashboardViewModel?.confirmOnlineContext(validatedNetworkRevision) == true)
+            MobilePortalNavigation.schedule.title -> studentScheduleViewModel?.confirmOnlineContext(validatedNetworkRevision)
+                ?: (studentDashboardViewModel?.confirmOnlineContext(validatedNetworkRevision) == true)
+            MobilePortalNavigation.grades.title -> studentGradesViewModel?.confirmOnlineContext(validatedNetworkRevision)
+                ?: (studentDashboardViewModel?.confirmOnlineContext(validatedNetworkRevision) == true)
+            MobilePortalNavigation.attendance.title -> studentAttendanceViewModel?.confirmOnlineContext(validatedNetworkRevision)
+                ?: (studentDashboardViewModel?.confirmOnlineContext(validatedNetworkRevision) == true)
+            else -> false
+        }
         if (!onlineContextVerified) return@LaunchedEffect
         if (showingMore) return@LaunchedEffect
         when (currentDestination.title) {
             MobilePortalNavigation.home.title -> studentDashboardViewModel?.refreshActiveDashboard(context, user.id)
-            MobilePortalNavigation.subjects.title -> studentDashboardViewModel?.loadSubjects(context, sessionUserId = user.id)
-            MobilePortalNavigation.schedule.title -> studentDashboardViewModel?.loadSchedule(context, sessionUserId = user.id)
-            MobilePortalNavigation.grades.title -> studentDashboardViewModel?.refreshActiveGrades(context, user.id)
-            MobilePortalNavigation.attendance.title -> studentDashboardViewModel?.refreshActiveAttendance(context, user.id)
+            MobilePortalNavigation.subjects.title -> if (studentSubjectsViewModel != null) studentSubjectsViewModel.refresh(context, user.id)
+                else studentDashboardViewModel?.loadSubjects(context, user.id)
+            MobilePortalNavigation.schedule.title -> if (studentScheduleViewModel != null) studentScheduleViewModel.load(context, user.id)
+                else studentDashboardViewModel?.loadSchedule(context, user.id)
+            MobilePortalNavigation.grades.title -> if (studentGradesViewModel != null) studentGradesViewModel.refresh(context, user.id)
+                else studentDashboardViewModel?.refreshActiveGrades(context, user.id)
+            MobilePortalNavigation.attendance.title -> if (studentAttendanceViewModel != null) studentAttendanceViewModel.refresh(context, user.id)
+                else studentDashboardViewModel?.refreshActiveAttendance(context, user.id)
         }
     }
 
@@ -299,6 +309,10 @@ fun RolePortalScreen(
                     institutionName = institution.schoolName,
                     destination = currentDestination,
                     viewModel = studentDashboardViewModel,
+                    subjectsViewModel = studentSubjectsViewModel,
+                    scheduleViewModel = studentScheduleViewModel,
+                    gradesViewModel = studentGradesViewModel,
+                    attendanceViewModel = studentAttendanceViewModel,
                     offlineVerificationRequired = offlineVerificationRequired,
                     onRetryConnection = onRetryConnection,
                     modifier = Modifier.weight(1f),
@@ -329,72 +343,4 @@ fun RolePortalScreen(
             }
         )
     }
-}
-
-internal fun MobileRole.stringRes(): Int = when (this) {
-    MobileRole.STUDENT -> R.string.profile_student
-    MobileRole.GUARDIAN -> R.string.profile_guardian
-    MobileRole.TEACHER -> R.string.profile_teacher
-}
-
-internal fun MobileRole.icon(): ContextIcon = when (this) {
-    MobileRole.STUDENT -> ContextIcon.Student
-    MobileRole.GUARDIAN -> ContextIcon.Guardian
-    MobileRole.TEACHER -> ContextIcon.Teacher
-}
-
-@Composable
-internal fun IconBadge(icon: ContextIcon) {
-    Surface(
-        modifier = Modifier.size(48.dp),
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
-        contentColor = MaterialTheme.colorScheme.secondary
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            ContextGlyph(icon, Modifier.size(26.dp), MaterialTheme.colorScheme.secondary)
-        }
-    }
-}
-
-internal enum class ContextIcon {
-    Institution, Student, Guardian, Teacher, Home, Calendar, Subjects, Tasks, Grades, Attendance, More,
-    Reports, Messages, Notifications, Events, Profile, Settings, News, Treasury, Enrollments, Documents,
-    SignOut, SignOutAll, Chevron, AccessDenied
-}
-
-@Composable
-internal fun ContextGlyph(
-    icon: ContextIcon,
-    modifier: Modifier = Modifier,
-    tint: Color = MaterialTheme.colorScheme.primary
-) {
-    Icon(imageVector = icon.imageVector(), contentDescription = null, modifier = modifier, tint = tint)
-}
-
-private fun ContextIcon.imageVector(): ImageVector = when (this) {
-    ContextIcon.Institution -> Icons.Outlined.Business
-    ContextIcon.Student -> Icons.Outlined.School
-    ContextIcon.Guardian -> Icons.Outlined.People
-    ContextIcon.Teacher -> Icons.Outlined.AccountCircle
-    ContextIcon.Home -> Icons.Outlined.Home
-    ContextIcon.Calendar -> Icons.Outlined.CalendarMonth
-    ContextIcon.Subjects -> Icons.AutoMirrored.Outlined.MenuBook
-    ContextIcon.Tasks -> Icons.AutoMirrored.Outlined.Assignment
-    ContextIcon.Grades -> Icons.Outlined.BarChart
-    ContextIcon.Attendance -> Icons.Outlined.CheckCircle
-    ContextIcon.More -> Icons.Outlined.MoreHoriz
-    ContextIcon.Reports -> Icons.Outlined.Assessment
-    ContextIcon.Messages -> Icons.Outlined.ChatBubbleOutline
-    ContextIcon.Notifications -> Icons.Outlined.NotificationsNone
-    ContextIcon.Events -> Icons.Outlined.Event
-    ContextIcon.Profile -> Icons.Outlined.AccountCircle
-    ContextIcon.Settings -> Icons.Outlined.Settings
-    ContextIcon.News -> Icons.Outlined.Newspaper
-    ContextIcon.Treasury -> Icons.Outlined.AccountBalanceWallet
-    ContextIcon.Enrollments -> Icons.Outlined.HowToReg
-    ContextIcon.Documents -> Icons.Outlined.Description
-    ContextIcon.SignOut, ContextIcon.SignOutAll -> Icons.AutoMirrored.Outlined.Logout
-    ContextIcon.Chevron -> Icons.Outlined.ChevronRight
-    ContextIcon.AccessDenied -> Icons.Outlined.PersonOff
 }

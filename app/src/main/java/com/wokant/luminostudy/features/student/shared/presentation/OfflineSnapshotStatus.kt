@@ -1,4 +1,4 @@
-package com.wokant.luminostudy.studentdashboard.presentation
+package com.wokant.luminostudy.features.student.shared.presentation
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text

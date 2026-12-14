@@ -1,7 +1,11 @@
-package com.wokant.luminostudy.studentdashboard.presentation
-import androidx.compose.ui.tooling.preview.Preview
-import com.wokant.luminostudy.preview.AcademicPreviewFixtures
-import com.wokant.luminostudy.preview.PreviewFrame
+package com.wokant.luminostudy.features.student.attendance.presentation
+
+import com.wokant.luminostudy.features.student.shared.presentation.formatAttendanceCivilDate
+
+import com.wokant.luminostudy.features.student.shared.presentation.LoadingScreen
+import com.wokant.luminostudy.features.student.shared.presentation.EmptyScreen
+import com.wokant.luminostudy.features.student.shared.presentation.FailureScreen
+import com.wokant.luminostudy.features.student.shared.presentation.OfflineSnapshotStatusLabel
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,11 +45,6 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
-
-internal fun formatAttendanceCivilDate(value: String, locale: Locale): String {
-    val civilDate = runCatching { LocalDate.parse(value.take(10)) }.getOrNull() ?: return value
-    return civilDate.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))
-}
 
 @Composable
 fun StudentAttendanceScreen(
@@ -216,33 +215,11 @@ private fun SummaryCard(text: String, modifier: Modifier) {
     }
 }
 
-@Composable
-internal fun LoadingScreen(message: Int, modifier: Modifier) {
-    Column(modifier.fillMaxWidth().padding(32.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-        CircularProgressIndicator()
-        Text(stringResource(message), style = MaterialTheme.typography.bodyMedium)
-    }
-}
 
-@Composable
-internal fun EmptyScreen(title: Int, message: Int, modifier: Modifier, showReset: Boolean, onReset: () -> Unit) {
-    Column(modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
-        Text(stringResource(message), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (showReset) TextButton(onClick = onReset) { Text(stringResource(R.string.student_academic_all_periods)) }
-    }
-}
 
-@Composable
-internal fun FailureScreen(message: Int, title: Int, onRetry: () -> Unit, modifier: Modifier) {
-    Column(modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-        Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
-        Text(stringResource(message), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Button(onClick = onRetry, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("student-academic-retry")) {
-            Text(stringResource(R.string.retry))
-        }
-    }
-}
+
+
+
 
 @Composable
 private fun StudentAttendanceUiState.attendanceFailureMessage(): Int = when (this) {
@@ -260,35 +237,4 @@ private fun String.attendanceLabel(): String = when (this) {
     "LATE" -> stringResource(R.string.student_attendance_status_late)
     "JUSTIFIED" -> stringResource(R.string.student_attendance_status_justified)
     else -> stringResource(R.string.student_attendance_status_unavailable)
-}
-
-@Preview(name = "Asistencia · contenido offline", locale = "es", showBackground = true)
-@Preview(name = "Asistencia · oscuro · EN", locale = "en", uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES, showBackground = true)
-@Composable
-private fun AttendanceOfflinePreview() = PreviewFrame {
-    StudentAttendanceScreen(StudentAttendanceUiState.Success(AcademicPreviewFixtures.attendance, AcademicPreviewFixtures.snapshotStatus), onPeriodSelected = {}, onRetry = {})
-}
-
-@Preview(name = "Asistencia · carga", locale = "en", showBackground = true)
-@Composable
-private fun AttendanceLoadingPreview() = PreviewFrame {
-    StudentAttendanceScreen(StudentAttendanceUiState.Loading(), onPeriodSelected = {}, onRetry = {})
-}
-
-@Preview(name = "Asistencia · vacío", locale = "es", showBackground = true)
-@Composable
-private fun AttendanceEmptyPreview() = PreviewFrame {
-    StudentAttendanceScreen(StudentAttendanceUiState.Empty(AcademicPreviewFixtures.attendance, AcademicPreviewFixtures.snapshotStatus), onPeriodSelected = {}, onRetry = {})
-}
-
-@Preview(name = "Asistencia · error de red", locale = "en", showBackground = true)
-@Composable
-private fun AttendanceErrorPreview() = PreviewFrame {
-    StudentAttendanceScreen(StudentAttendanceUiState.RequestFailed, onPeriodSelected = {}, onRetry = {})
-}
-
-@Preview(name = "Asistencia · conexión requerida", locale = "es", showBackground = true)
-@Composable
-private fun AttendanceConnectionRequiredPreview() = PreviewFrame {
-    StudentAttendanceScreen(StudentAttendanceUiState.NetworkUnavailable, onPeriodSelected = {}, onRetry = {})
 }

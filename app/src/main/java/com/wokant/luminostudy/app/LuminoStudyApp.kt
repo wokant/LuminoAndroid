@@ -1,5 +1,11 @@
 package com.wokant.luminostudy.app
 
+import com.wokant.luminostudy.features.contextselection.presentation.MobileContextLoadingScreen
+import com.wokant.luminostudy.features.contextselection.presentation.InstitutionSelectionScreen
+import com.wokant.luminostudy.features.contextselection.presentation.RoleSelectionScreen
+import com.wokant.luminostudy.features.contextselection.presentation.ConnectionRequiredScreen
+import com.wokant.luminostudy.features.contextselection.presentation.ContextUnavailableScreen
+import com.wokant.luminostudy.features.contextselection.presentation.NoAuthorizedContextScreen
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -13,18 +19,22 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.wokant.luminostudy.auth.presentation.ConnectionRequiredScreen
-import com.wokant.luminostudy.auth.presentation.ContextUnavailableScreen
-import com.wokant.luminostudy.auth.presentation.InstitutionSelectionScreen
+import com.wokant.luminostudy.features.contextselection.presentation.ConnectionRequiredScreen
+import com.wokant.luminostudy.features.contextselection.presentation.ContextUnavailableScreen
+import com.wokant.luminostudy.features.contextselection.presentation.InstitutionSelectionScreen
 import com.wokant.luminostudy.auth.presentation.LoginScreen
 import com.wokant.luminostudy.auth.presentation.LoginViewModel
-import com.wokant.luminostudy.auth.presentation.MobileContextLoadingScreen
+import com.wokant.luminostudy.features.contextselection.presentation.MobileContextLoadingScreen
 import com.wokant.luminostudy.auth.presentation.MobileContextUiState
 import com.wokant.luminostudy.auth.presentation.MobileContextViewModel
-import com.wokant.luminostudy.auth.presentation.NoAuthorizedContextScreen
+import com.wokant.luminostudy.features.contextselection.presentation.NoAuthorizedContextScreen
 import com.wokant.luminostudy.auth.presentation.RolePortalScreen
-import com.wokant.luminostudy.auth.presentation.RoleSelectionScreen
+import com.wokant.luminostudy.features.contextselection.presentation.RoleSelectionScreen
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
+import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectsViewModel
+import com.wokant.luminostudy.features.student.schedule.presentation.StudentScheduleViewModel
+import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesViewModel
+import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceViewModel
 import com.wokant.luminostudy.ui.splash.SplashScreen
 import kotlinx.coroutines.delay
 
@@ -32,7 +42,11 @@ import kotlinx.coroutines.delay
 fun LuminoStudyApp(
     loginViewModel: LoginViewModel,
     contextViewModel: MobileContextViewModel,
-    studentDashboardViewModel: StudentDashboardViewModel
+    studentDashboardViewModel: StudentDashboardViewModel,
+    studentSubjectsViewModel: StudentSubjectsViewModel? = null,
+    studentScheduleViewModel: StudentScheduleViewModel? = null,
+    studentGradesViewModel: StudentGradesViewModel? = null,
+    studentAttendanceViewModel: StudentAttendanceViewModel? = null,
 ) {
     val loginState by loginViewModel.state.collectAsState()
     val user by loginViewModel.session.collectAsState()
@@ -63,8 +77,16 @@ fun LuminoStudyApp(
         val portal = portalContext
         if (portal == null) {
             studentDashboardViewModel.clear()
+            studentSubjectsViewModel?.clear()
+            studentScheduleViewModel?.clear()
+            studentGradesViewModel?.clear()
+            studentAttendanceViewModel?.clear()
         } else {
             studentDashboardViewModel.confirmOnlineContext(portal.validatedNetworkRevision)
+            studentSubjectsViewModel?.confirmOnlineContext(portal.validatedNetworkRevision)
+            studentScheduleViewModel?.confirmOnlineContext(portal.validatedNetworkRevision)
+            studentGradesViewModel?.confirmOnlineContext(portal.validatedNetworkRevision)
+            studentAttendanceViewModel?.confirmOnlineContext(portal.validatedNetworkRevision)
             studentDashboardViewModel.load(portal.context, portal.user.id)
         }
     }
@@ -113,6 +135,10 @@ fun LuminoStudyApp(
                     onChangeInstitution = contextViewModel::changeInstitution,
                     onChangeRole = contextViewModel::changeRole,
                     studentDashboardViewModel = studentDashboardViewModel,
+                    studentSubjectsViewModel = studentSubjectsViewModel,
+                    studentScheduleViewModel = studentScheduleViewModel,
+                    studentGradesViewModel = studentGradesViewModel,
+                    studentAttendanceViewModel = studentAttendanceViewModel,
                     connectivityRefreshRevision = portal.connectivityRefreshRevision,
                     validatedNetworkRevision = portal.validatedNetworkRevision,
                     offlineVerificationRequired = portal.offlineVerificationRequired,

@@ -12,8 +12,8 @@ import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.auth.data.remote.RefreshRequestDto
 import com.wokant.luminostudy.auth.presentation.LoginViewModel
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
-import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardUiState
-import com.wokant.luminostudy.studentdashboard.presentation.StudentGradesUiState
+import com.wokant.luminostudy.features.student.dashboard.presentation.StudentDashboardUiState
+import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesUiState
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull

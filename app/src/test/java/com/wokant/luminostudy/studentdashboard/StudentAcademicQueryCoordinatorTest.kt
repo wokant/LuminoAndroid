@@ -16,8 +16,8 @@ import com.wokant.luminostudy.studentdashboard.domain.StudentDashboard
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardRepository
 import com.wokant.luminostudy.studentdashboard.domain.StudentGrades
-import com.wokant.luminostudy.studentdashboard.presentation.StudentAcademicQueryCoordinator
-import com.wokant.luminostudy.studentdashboard.presentation.StudentGradesUiState
+import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesPresenter
+import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesUiState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
@@ -28,7 +28,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class StudentAcademicQueryCoordinatorTest {
+class StudentGradesPresenterTest {
     @Test
     fun expiredOfflineEmptyGradesSnapshotIsRemovedFromPresentationState() = runTest {
         val clock = SyntheticOfflineClock()
@@ -83,24 +83,24 @@ class StudentAcademicQueryCoordinatorTest {
                 ),
             )
         }
-        val coordinator = StudentAcademicQueryCoordinator(
-            loadStudentDashboard = LoadStudentDashboard(repository),
+        val grades = StudentGradesPresenter(
+            source = LoadStudentDashboard(repository),
             connectivity = ConnectivityRestorationEvents(),
             scope = backgroundScope,
             needsOnlineVerification = { false },
         )
 
-        coordinator.loadGrades(MobileContext("synthetic-school", MobileRole.STUDENT))
+        grades.load(MobileContext("synthetic-school", MobileRole.STUDENT), periodId = null, userId = "synthetic-user")
         runCurrent()
-        val emptyState = coordinator.gradesState.value as StudentGradesUiState.Empty
+        val emptyState = grades.state.value as StudentGradesUiState.Empty
         assertTrue(emptyState.grades.hasActiveEnrollment)
         assertTrue(emptyState.snapshotStatus.offline)
 
         clock.elapsedRealtimeMillis = 2_000
-        coordinator.recheckOfflineSnapshotAccess()
+        grades.recheckAuthorization()
 
-        assertEquals(StudentGradesUiState.NetworkUnavailable, coordinator.gradesState.value)
-        assertFalse(coordinator.gradesState.value is StudentGradesUiState.Empty)
+        assertEquals(StudentGradesUiState.NetworkUnavailable, grades.state.value)
+        assertFalse(grades.state.value is StudentGradesUiState.Empty)
     }
 
     private class SyntheticOfflineClock : OfflineTimeSource {

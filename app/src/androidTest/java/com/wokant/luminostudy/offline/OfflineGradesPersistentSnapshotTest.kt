@@ -40,8 +40,8 @@ import com.wokant.luminostudy.studentdashboard.data.remote.StudentDashboardApi
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
 import com.wokant.luminostudy.studentdashboard.domain.LoadStudentDashboard
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
-import com.wokant.luminostudy.studentdashboard.presentation.StudentGradesScreen
-import com.wokant.luminostudy.studentdashboard.presentation.StudentGradesUiState
+import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesScreen
+import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesUiState
 import com.wokant.luminostudy.ui.theme.LuminoStudyTheme
 import dagger.hilt.android.testing.HiltTestApplication
 import kotlinx.coroutines.runBlocking

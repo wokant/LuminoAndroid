@@ -1,5 +1,11 @@
-package com.wokant.luminostudy.studentdashboard.presentation
+package com.wokant.luminostudy.features.student.shared.presentation
 
+import com.wokant.luminostudy.features.student.dashboard.presentation.StudentDashboardUiState
+import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesUiState
+import com.wokant.luminostudy.features.student.schedule.presentation.StudentScheduleUiState
+import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectsUiState
+import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectDetailUiState
+import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceUiState
 import com.wokant.luminostudy.studentdashboard.data.StudentDashboardException
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardFailure
 

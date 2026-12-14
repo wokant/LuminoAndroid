@@ -1,5 +1,6 @@
 package com.wokant.luminostudy.offline
 
+import com.wokant.luminostudy.features.student.shared.presentation.formatAttendanceCivilDate
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyInfo
@@ -39,8 +40,8 @@ import com.wokant.luminostudy.studentdashboard.data.remote.StudentDashboardApi
 import com.wokant.luminostudy.studentdashboard.domain.LoadStudentDashboard
 import com.wokant.luminostudy.studentdashboard.domain.StudentAttendanceFilters
 import com.wokant.luminostudy.studentdashboard.domain.StudentDashboardContext
-import com.wokant.luminostudy.studentdashboard.presentation.StudentAttendanceScreen
-import com.wokant.luminostudy.studentdashboard.presentation.StudentAttendanceUiState
+import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceScreen
+import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceUiState
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
 import com.wokant.luminostudy.ui.theme.LuminoStudyTheme
 import dagger.hilt.android.testing.HiltTestApplication
@@ -231,7 +232,7 @@ class OfflineAttendancePersistentSnapshotTest {
             compose.onNodeWithText(PRIVATE_NOTE).assertDoesNotExist()
             compose.onNodeWithText(PRIVATE_TEACHER).assertDoesNotExist()
             assertEquals("Offline transition must not issue another request", 1, api.attendanceRequests)
-            val renderedDate = com.wokant.luminostudy.studentdashboard.presentation.formatAttendanceCivilDate(
+            val renderedDate = com.wokant.luminostudy.features.student.shared.presentation.formatAttendanceCivilDate(
                 "2026-03-02T00:00:00Z", app.resources.configuration.locales[0],
             )
             compose.onNodeWithText(renderedDate, substring = true).assertExists()

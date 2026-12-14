@@ -167,8 +167,11 @@ android {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
+            proguardFiles("proguard-rules-release.pro")
         }
     }
+    // Reuse development preview sources in devQa, never in Release.
+    sourceSets.getByName("qa").java.srcDir("src/debug/java")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
@@ -214,7 +217,6 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.retrofit)
@@ -239,5 +241,8 @@ dependencies {
     androidTestImplementation(libs.mockwebserver)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.compose.ui.tooling.preview)
     add("qaImplementation", libs.androidx.compose.ui.test.manifest)
+    add("qaImplementation", libs.androidx.compose.ui.tooling)
+    add("qaImplementation", libs.androidx.compose.ui.tooling.preview)
 }
