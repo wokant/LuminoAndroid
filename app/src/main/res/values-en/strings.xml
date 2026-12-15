@@ -233,4 +233,9 @@
     <string name="guardian_pref_academic">Academic</string>
     <string name="guardian_unread_count">Unread: %1$d</string>
     <string name="guardian_preferences_global_note">These preferences apply to your account across institutions.</string>
+    <string name="teacher_context_title">Teacher context</string>
+    <string name="teacher_context_empty">No teaching assignments available.</string>
+    <string name="teacher_context_error">Could not load the teacher context.</string>
+    <string name="teacher_change_assignment">Change assignment</string>
+    <string name="teacher_select_assignment">Select a teaching assignment</string>
 </resources>

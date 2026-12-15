@@ -36,6 +36,8 @@ import com.wokant.luminostudy.features.student.schedule.presentation.StudentSche
 import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesViewModel
 import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceViewModel
 import com.wokant.luminostudy.auth.domain.model.MobileRole
+import com.wokant.luminostudy.features.teacher.contextselection.presentation.TeacherContextViewModel
+import com.wokant.luminostudy.features.teacher.contextselection.presentation.TeacherContextRoute
 import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianContextViewModel
 import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianChildSelectionScreen
 import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardViewModel
@@ -73,6 +75,7 @@ fun LuminoStudyApp(
     guardianNewsViewModel: GuardianNewsViewModel? = null,
     guardianEventsViewModel: GuardianEventsViewModel? = null,
     guardianNotificationsViewModel: GuardianNotificationsViewModel? = null,
+    teacherContextViewModel: TeacherContextViewModel? = null,
 ) {
     val loginState by loginViewModel.state.collectAsState()
     val user by loginViewModel.session.collectAsState()
@@ -101,6 +104,7 @@ fun LuminoStudyApp(
     val portalContext = (contextState as? MobileContextUiState.Portal)
     LaunchedEffect(portalContext?.user?.id, portalContext?.context) {
         val portal = portalContext
+        if (portal?.context?.role != MobileRole.TEACHER) teacherContextViewModel?.clear()
         if (portal == null) {
             guardianContextViewModel?.clear()
             guardianDashboardViewModel?.clear()
@@ -221,6 +225,16 @@ fun LuminoStudyApp(
                         onChangeRole = contextViewModel::changeRole,
                         onLogout = loginViewModel::logout,
                         onRetry = { guardianContextViewModel.load(portal.user.id, portal.context.schoolId) },
+                    )
+                } else if (portal.context.role == MobileRole.TEACHER && teacherContextViewModel != null) {
+                    TeacherContextRoute(
+                        viewModel = teacherContextViewModel,
+                        userId = portal.user.id,
+                        schoolId = portal.context.schoolId,
+                        institutionName = institution.schoolName,
+                        onChangeInstitution = contextViewModel::changeInstitution,
+                        onChangeRole = contextViewModel::changeRole,
+                        onLogout = loginViewModel::logout,
                     )
                 } else RolePortalScreen(
                     user = portal.user,

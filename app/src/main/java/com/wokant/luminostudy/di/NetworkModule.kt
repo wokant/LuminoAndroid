@@ -1,5 +1,9 @@
 package com.wokant.luminostudy.di
 
+import com.wokant.luminostudy.features.teacher.contextselection.data.ConfiguredTeacherContextApi
+import com.wokant.luminostudy.features.teacher.contextselection.data.TeacherContextApi
+import com.wokant.luminostudy.features.teacher.contextselection.data.RemoteTeacherContextRepository
+import com.wokant.luminostudy.features.teacher.contextselection.domain.TeacherContextRepository
 import com.wokant.luminostudy.BuildConfig
 import com.wokant.luminostudy.auth.data.remote.AuthApi
 import com.wokant.luminostudy.auth.data.remote.ConfiguredAuthApi
@@ -96,6 +100,19 @@ object NetworkModule {
         json: Json,
         @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>
     ): StudentDashboardApi = ConfiguredStudentDashboardApi(baseUrl, json, client)
+
+    @Provides
+    @Singleton
+    fun teacherContextApi(
+        @Named("apiBaseUrl") baseUrl: String?,
+        json: Json,
+        @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>,
+    ): TeacherContextApi = ConfiguredTeacherContextApi(baseUrl, json, client)
+
+    @Provides
+    @Singleton
+    fun teacherContextRepository(api: TeacherContextApi): TeacherContextRepository =
+        RemoteTeacherContextRepository(api)
 
     @Provides
     @Singleton

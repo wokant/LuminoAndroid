@@ -233,4 +233,9 @@
     <string name="guardian_pref_academic">Académicas</string>
     <string name="guardian_unread_count">Sin leer: %1$d</string>
     <string name="guardian_preferences_global_note">Estas preferencias se aplican a tu cuenta en todas las instituciones.</string>
+    <string name="teacher_context_title">Contexto docente</string>
+    <string name="teacher_context_empty">No hay asignaciones docentes disponibles.</string>
+    <string name="teacher_context_error">No se pudo cargar el contexto docente.</string>
+    <string name="teacher_change_assignment">Cambiar asignación</string>
+    <string name="teacher_select_assignment">Selecciona una asignación docente</string>
 </resources>

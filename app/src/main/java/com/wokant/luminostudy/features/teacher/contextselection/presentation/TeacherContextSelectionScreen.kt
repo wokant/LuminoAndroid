@@ -1,0 +1,105 @@
+package com.wokant.luminostudy.features.teacher.contextselection.presentation
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.wokant.luminostudy.R
+
+@Composable
+fun TeacherContextRoute(
+    viewModel: TeacherContextViewModel,
+    userId: String,
+    schoolId: String,
+    institutionName: String,
+    onChangeInstitution: () -> Unit,
+    onChangeRole: () -> Unit,
+    onLogout: () -> Unit,
+) {
+    val observed by viewModel.state.collectAsState()
+    LaunchedEffect(userId, schoolId) { viewModel.load(userId, schoolId) }
+    val scopedState = if (observed == TeacherContextUiState.Hidden) observed else viewModel.stateFor(userId, schoolId)
+    TeacherContextSelectionScreen(
+        state = scopedState,
+        institutionName = institutionName,
+        onSelect = viewModel::select,
+        onChangeAssignment = viewModel::clearSelection,
+        onChangeInstitution = onChangeInstitution,
+        onChangeRole = onChangeRole,
+        onLogout = onLogout,
+        onRetry = { viewModel.load(userId, schoolId) },
+    )
+}
+
+@Composable
+fun TeacherContextSelectionScreen(
+    state: TeacherContextUiState,
+    institutionName: String,
+    onSelect: (String) -> Unit,
+    onChangeAssignment: () -> Unit,
+    onChangeInstitution: () -> Unit,
+    onChangeRole: () -> Unit,
+    onLogout: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().padding(24.dp).testTag("teacherContextSelection"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(stringResource(R.string.teacher_context_title), style = MaterialTheme.typography.headlineSmall)
+        Text(institutionName, style = MaterialTheme.typography.titleMedium)
+        when (state) {
+            TeacherContextUiState.Hidden, TeacherContextUiState.Loading -> CircularProgressIndicator()
+            TeacherContextUiState.Empty -> Text(stringResource(R.string.teacher_context_empty))
+            TeacherContextUiState.ConnectionRequired -> {
+                Text(stringResource(R.string.connection_required_message))
+                Button(onClick = onRetry) { Text(stringResource(R.string.retry_connection)) }
+            }
+            TeacherContextUiState.Error -> {
+                Text(stringResource(R.string.teacher_context_error))
+                Button(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+            }
+            is TeacherContextUiState.Content -> {
+                val selected = state.assignments.firstOrNull { it.id == state.selectedId }
+                if (selected != null) {
+                    Text(selected.subject.name, style = MaterialTheme.typography.titleLarge)
+                    Text(selected.classroom.name)
+                    Text(selected.academicYear.name)
+                    Button(onClick = onChangeAssignment) { Text(stringResource(R.string.teacher_change_assignment)) }
+                } else {
+                    Text(stringResource(R.string.teacher_select_assignment))
+                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(state.assignments, key = { it.id }) { assignment ->
+                            Card(onClick = { onSelect(assignment.id) },
+                                modifier = Modifier.fillMaxWidth().testTag("teacher-assignment-${assignment.id}")) {
+                                Column(Modifier.padding(16.dp)) {
+                                    Text(assignment.subject.name, style = MaterialTheme.typography.titleMedium)
+                                    Text("${assignment.classroom.name} · ${assignment.academicYear.name}")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Button(onClick = onChangeInstitution) { Text(stringResource(R.string.change_institution)) }
+        Button(onClick = onChangeRole) { Text(stringResource(R.string.change_profile)) }
+        Button(onClick = onLogout) { Text(stringResource(R.string.sign_out)) }
+    }
+}
