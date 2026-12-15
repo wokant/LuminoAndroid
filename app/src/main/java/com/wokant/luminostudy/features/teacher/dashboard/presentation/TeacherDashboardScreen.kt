@@ -25,6 +25,7 @@ fun TeacherDashboardScreen(
     onChangeAssignment: () -> Unit,
     onOpen: (TeacherAcademicPage) -> Unit = {},
     onGrades: () -> Unit = {},
+    onAttendance: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -44,6 +45,7 @@ fun TeacherDashboardScreen(
         }
         item {
             Button(onClick = { onOpen(TeacherAcademicPage.STUDENTS) }) { Text(stringResource(R.string.teacher_students)) }
+            Button(onClick = onAttendance) { Text(stringResource(R.string.teacher_attendance)) }
             Button(onClick = onGrades) { Text(stringResource(R.string.teacher_grades)) }
             Button(onClick = { onOpen(TeacherAcademicPage.SCHEDULE) }) { Text(stringResource(R.string.teacher_schedule)) }
         }

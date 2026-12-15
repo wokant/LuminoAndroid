@@ -9,6 +9,7 @@ import com.wokant.luminostudy.features.teacher.dashboard.presentation.TeacherDas
 import com.wokant.luminostudy.features.teacher.contextselection.presentation.TeacherContextViewModel
 import com.wokant.luminostudy.features.teacher.studentsschedule.presentation.TeacherAcademicViewModel
 import com.wokant.luminostudy.features.teacher.grades.presentation.TeacherGradesViewModel
+import com.wokant.luminostudy.features.teacher.attendance.presentation.TeacherAttendanceViewModel
 import com.wokant.luminostudy.app.LuminoStudyApp
 import com.wokant.luminostudy.auth.presentation.LoginViewModel
 import com.wokant.luminostudy.auth.presentation.MobileContextViewModel
@@ -34,6 +35,7 @@ import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    private val teacherAttendanceViewModel: TeacherAttendanceViewModel by viewModels()
     private val teacherGradesViewModel: TeacherGradesViewModel by viewModels()
     private val teacherAcademicViewModel: TeacherAcademicViewModel by viewModels()
     private val teacherDashboardViewModel: TeacherDashboardViewModel by viewModels()
@@ -100,6 +102,7 @@ class MainActivity : ComponentActivity() {
                     teacherDashboardViewModel,
                     teacherAcademicViewModel,
                     teacherGradesViewModel,
+                    teacherAttendanceViewModel,
                 )
             }
         }

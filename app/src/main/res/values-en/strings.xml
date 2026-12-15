@@ -255,4 +255,10 @@
     <string name="teacher_grade_comment">Comment</string>
     <string name="teacher_grade_reason">Reason for change</string>
     <string name="teacher_save_grade">Save</string>
+    <string name="teacher_attendance">Teacher attendance</string>
+    <string name="teacher_attendance_uncertain">Attendance could not be confirmed. Check the current status before recording again.</string>
+    <string name="teacher_present">Present</string>
+    <string name="teacher_absent">Absent</string>
+    <string name="teacher_late">Late</string>
+    <string name="teacher_justified">Excused</string>
 </resources>

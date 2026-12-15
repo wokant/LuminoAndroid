@@ -255,4 +255,10 @@
     <string name="teacher_grade_comment">Comentario</string>
     <string name="teacher_grade_reason">Motivo de modificación</string>
     <string name="teacher_save_grade">Guardar</string>
+    <string name="teacher_attendance">Asistencia docente</string>
+    <string name="teacher_attendance_uncertain">No se pudo confirmar la asistencia. Consulta el estado antes de volver a registrar.</string>
+    <string name="teacher_present">Presente</string>
+    <string name="teacher_absent">Ausente</string>
+    <string name="teacher_late">Tarde</string>
+    <string name="teacher_justified">Justificado</string>
 </resources>
