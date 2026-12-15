@@ -21,10 +21,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.wokant.luminostudy.R
+import com.wokant.luminostudy.features.teacher.dashboard.presentation.TeacherDashboardScreen
+import com.wokant.luminostudy.features.teacher.dashboard.presentation.TeacherDashboardViewModel
 
 @Composable
 fun TeacherContextRoute(
     viewModel: TeacherContextViewModel,
+    dashboardViewModel: TeacherDashboardViewModel,
     userId: String,
     schoolId: String,
     institutionName: String,
@@ -37,6 +40,7 @@ fun TeacherContextRoute(
     val scopedState = if (observed == TeacherContextUiState.Hidden) observed else viewModel.stateFor(userId, schoolId)
     TeacherContextSelectionScreen(
         state = scopedState,
+        dashboardViewModel = dashboardViewModel,
         institutionName = institutionName,
         onSelect = viewModel::select,
         onChangeAssignment = viewModel::clearSelection,
@@ -50,6 +54,7 @@ fun TeacherContextRoute(
 @Composable
 fun TeacherContextSelectionScreen(
     state: TeacherContextUiState,
+    dashboardViewModel: TeacherDashboardViewModel,
     institutionName: String,
     onSelect: (String) -> Unit,
     onChangeAssignment: () -> Unit,
@@ -78,10 +83,15 @@ fun TeacherContextSelectionScreen(
             is TeacherContextUiState.Content -> {
                 val selected = state.assignments.firstOrNull { it.id == state.selectedId }
                 if (selected != null) {
-                    Text(selected.subject.name, style = MaterialTheme.typography.titleLarge)
-                    Text(selected.classroom.name)
-                    Text(selected.academicYear.name)
-                    Button(onClick = onChangeAssignment) { Text(stringResource(R.string.teacher_change_assignment)) }
+                    val content = dashboardViewModel.content(state.assignments, selected.id)
+                    if (content != null) {
+                        TeacherDashboardScreen(
+                            content = content,
+                            onSelect = { id -> dashboardViewModel.authorizedSelection(content, id)?.let(onSelect) },
+                            onChangeAssignment = onChangeAssignment,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 } else {
                     Text(stringResource(R.string.teacher_select_assignment))
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
