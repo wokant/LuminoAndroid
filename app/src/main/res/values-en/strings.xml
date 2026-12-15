@@ -241,4 +241,10 @@
     <string name="teacher_dashboard_title">Teacher home</string>
     <string name="teacher_active_assignment">Active assignment</string>
     <string name="teacher_courses">Courses and subjects</string>
+    <string name="teacher_students">Authorized students</string>
+    <string name="teacher_schedule">Class schedule</string>
+    <string name="teacher_no_students">No authorized students</string>
+    <string name="teacher_no_classes">No scheduled classes</string>
+    <string name="teacher_back_home">Back to home</string>
+    <string name="teacher_day_number">Day %1$d</string>
 </resources>

@@ -16,12 +16,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.wokant.luminostudy.R
+import com.wokant.luminostudy.features.teacher.studentsschedule.presentation.TeacherAcademicPage
 
 @Composable
 fun TeacherDashboardScreen(
     content: TeacherDashboardContent,
     onSelect: (String) -> Unit,
     onChangeAssignment: () -> Unit,
+    onOpen: (TeacherAcademicPage) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -38,6 +40,10 @@ fun TeacherDashboardScreen(
                     Button(onClick = onChangeAssignment) { Text(stringResource(R.string.teacher_change_assignment)) }
                 }
             }
+        }
+        item {
+            Button(onClick = { onOpen(TeacherAcademicPage.STUDENTS) }) { Text(stringResource(R.string.teacher_students)) }
+            Button(onClick = { onOpen(TeacherAcademicPage.SCHEDULE) }) { Text(stringResource(R.string.teacher_schedule)) }
         }
         item { Text(stringResource(R.string.teacher_courses), style = MaterialTheme.typography.titleLarge) }
         items(content.assignments, key = { it.id }) { assignment ->

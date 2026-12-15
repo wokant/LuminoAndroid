@@ -241,4 +241,10 @@
     <string name="teacher_dashboard_title">Inicio docente</string>
     <string name="teacher_active_assignment">Asignación activa</string>
     <string name="teacher_courses">Cursos y asignaturas</string>
+    <string name="teacher_students">Estudiantes autorizados</string>
+    <string name="teacher_schedule">Horario de clases</string>
+    <string name="teacher_no_students">Sin estudiantes autorizados</string>
+    <string name="teacher_no_classes">Sin clases programadas</string>
+    <string name="teacher_back_home">Volver al inicio</string>
+    <string name="teacher_day_number">Día %1$d</string>
 </resources>
