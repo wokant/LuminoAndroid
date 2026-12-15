@@ -38,6 +38,8 @@ import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSu
 import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectDetailScreen
 import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianScheduleScreen
 import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianScheduleUiState
+import com.wokant.luminostudy.features.guardian.notifications.presentation.GuardianNotificationsViewModel
+import com.wokant.luminostudy.features.guardian.notifications.presentation.GuardianNotificationsScreen
 import com.wokant.luminostudy.features.guardian.content.presentation.GuardianTasksViewModel
 import com.wokant.luminostudy.features.guardian.content.presentation.GuardianNewsViewModel
 import com.wokant.luminostudy.features.guardian.content.presentation.GuardianEventsViewModel
@@ -65,6 +67,7 @@ fun GuardianChildSelectionScreen(
     tasksViewModel: GuardianTasksViewModel? = null,
     newsViewModel: GuardianNewsViewModel? = null,
     eventsViewModel: GuardianEventsViewModel? = null,
+    notificationsViewModel: GuardianNotificationsViewModel? = null,
     activeUserId: String,
     activeSchoolId: String,
     institutionName: String = "",
@@ -131,6 +134,9 @@ fun GuardianChildSelectionScreen(
                 }
             }
             when {
+                academicDestination == GuardianAcademicDestination.NOTIFICATIONS && notificationsViewModel != null ->
+                    GuardianNotificationsScreen(notificationsViewModel, activeUserId, activeSchoolId,
+                        onBack = { notificationsViewModel.clear(); academicDestination = GuardianAcademicDestination.DASHBOARD })
                 contentModel != null && academicYearId != null -> {
                     GuardianContentScreen(contentModel.feature,
                         contentModel.stateFor(activeUserId, activeSchoolId, child.studentId, academicYearId),
@@ -191,6 +197,7 @@ fun GuardianChildSelectionScreen(
                         tasksViewModel?.clear()
                         newsViewModel?.clear()
                         eventsViewModel?.clear()
+                        notificationsViewModel?.clear()
                         gradesViewModel?.clear()
                         attendanceViewModel?.clear()
                         progressViewModel?.clear()
@@ -209,6 +216,7 @@ fun GuardianChildSelectionScreen(
                     onOpenTasks = { academicDestination = GuardianAcademicDestination.TASKS },
                     onOpenNews = { academicDestination = GuardianAcademicDestination.NEWS },
                     onOpenEvents = { academicDestination = GuardianAcademicDestination.EVENTS },
+                    onOpenNotifications = { academicDestination = GuardianAcademicDestination.NOTIFICATIONS },
                 )
             }
         }
@@ -224,7 +232,7 @@ fun GuardianChildSelectionScreen(
     )
 }
 
-private enum class GuardianAcademicDestination { DASHBOARD, SUBJECTS, SUBJECT_DETAIL, SCHEDULE, GRADES, ATTENDANCE, PROGRESS, TASKS, NEWS, EVENTS }
+private enum class GuardianAcademicDestination { DASHBOARD, SUBJECTS, SUBJECT_DETAIL, SCHEDULE, GRADES, ATTENDANCE, PROGRESS, TASKS, NEWS, EVENTS, NOTIFICATIONS }
 
 @Composable
 private fun GuardianContextLoadingContent() {

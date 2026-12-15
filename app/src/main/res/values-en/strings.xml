@@ -223,4 +223,14 @@
     <string name="guardian_task_overdue">Overdue</string>
     <string name="guardian_task_submitted">Submitted</string>
     <string name="guardian_task_graded">Graded</string>
+    <string name="guardian_notifications_title">Notifications</string>
+    <string name="guardian_preferences_title">Preferences</string>
+    <string name="guardian_mark_read">Mark as read</string>
+    <string name="guardian_next_page">Load more</string>
+    <string name="guardian_pref_messages">Messages</string>
+    <string name="guardian_pref_events">Events</string>
+    <string name="guardian_pref_tasks">Tasks</string>
+    <string name="guardian_pref_academic">Academic</string>
+    <string name="guardian_unread_count">Unread: %1$d</string>
+    <string name="guardian_preferences_global_note">These preferences apply to your account across institutions.</string>
 </resources>

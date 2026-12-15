@@ -223,4 +223,14 @@
     <string name="guardian_task_overdue">Vencida</string>
     <string name="guardian_task_submitted">Entregada</string>
     <string name="guardian_task_graded">Calificada</string>
+    <string name="guardian_notifications_title">Notificaciones</string>
+    <string name="guardian_preferences_title">Preferencias</string>
+    <string name="guardian_mark_read">Marcar como leída</string>
+    <string name="guardian_next_page">Ver más</string>
+    <string name="guardian_pref_messages">Mensajes</string>
+    <string name="guardian_pref_events">Eventos</string>
+    <string name="guardian_pref_tasks">Tareas</string>
+    <string name="guardian_pref_academic">Académicas</string>
+    <string name="guardian_unread_count">Sin leer: %1$d</string>
+    <string name="guardian_preferences_global_note">Estas preferencias se aplican a tu cuenta en todas las instituciones.</string>
 </resources>
