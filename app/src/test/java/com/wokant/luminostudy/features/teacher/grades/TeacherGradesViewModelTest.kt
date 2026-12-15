@@ -31,6 +31,11 @@ class TeacherGradesViewModelTest {
         assertEquals(1, repository.writes)
         assertEquals(2, repository.reads)
         assertEquals(TeacherGradesState.Uncertain(repository.book), model.state.value)
+        model.load(scope)
+        advanceUntilIdle()
+        assertEquals(1, repository.writes)
+        assertEquals(3, repository.reads)
+        assertEquals(TeacherGradesState.Uncertain(repository.book), model.state.value)
     }
 
     @Test fun closedPeriodAndInvalidScoresNeverWrite() = runTest(dispatcher) {

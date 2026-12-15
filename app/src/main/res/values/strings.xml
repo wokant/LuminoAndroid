@@ -1,4 +1,5 @@
 <resources>
+    <string name="teacher_discard_reviewed">Aceptar estado consultado y descartar intento</string>
     <string name="app_name">Lumino Study</string>
     <string name="brand_description">Logo de Lumino Study</string>
     <string name="loading">Cargando</string>
