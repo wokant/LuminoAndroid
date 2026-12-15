@@ -29,6 +29,8 @@ fun GuardianDashboardScreen(
     onChangeRole: () -> Unit,
     onLogout: () -> Unit,
     onRetry: () -> Unit,
+    onOpenSubjects: () -> Unit = {},
+    onOpenSchedule: () -> Unit = {},
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(24.dp).testTag("guardianDashboard"),
@@ -40,6 +42,10 @@ fun GuardianDashboardScreen(
                 Text(institutionName, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 GuardianDashboardContent(state)
             }
+        }
+        if (state is GuardianDashboardUiState.Content) {
+            item { Button(onClick = onOpenSubjects, modifier = Modifier.fillMaxWidth().testTag("guardianOpenSubjects")) { Text(stringResource(R.string.guardian_open_subjects)) } }
+            item { Button(onClick = onOpenSchedule, modifier = Modifier.fillMaxWidth().testTag("guardianOpenSchedule")) { Text(stringResource(R.string.guardian_open_schedule)) } }
         }
         item { Button(onClick = onChangeChild, modifier = Modifier.fillMaxWidth().testTag("guardianChangeChild")) { Text(stringResource(R.string.guardian_change_child)) } }
         item { Button(onClick = onChangeInstitution, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.change_institution)) } }

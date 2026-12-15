@@ -39,6 +39,9 @@ import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianContextViewModel
 import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianChildSelectionScreen
 import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardViewModel
+import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectsViewModel
+import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectDetailViewModel
+import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianScheduleViewModel
 import com.wokant.luminostudy.ui.splash.SplashScreen
 import kotlinx.coroutines.delay
 
@@ -53,6 +56,9 @@ fun LuminoStudyApp(
     studentAttendanceViewModel: StudentAttendanceViewModel? = null,
     guardianContextViewModel: GuardianContextViewModel? = null,
     guardianDashboardViewModel: GuardianDashboardViewModel? = null,
+    guardianSubjectsViewModel: GuardianSubjectsViewModel? = null,
+    guardianSubjectDetailViewModel: GuardianSubjectDetailViewModel? = null,
+    guardianScheduleViewModel: GuardianScheduleViewModel? = null,
 ) {
     val loginState by loginViewModel.state.collectAsState()
     val user by loginViewModel.session.collectAsState()
@@ -84,6 +90,9 @@ fun LuminoStudyApp(
         if (portal == null) {
             guardianContextViewModel?.clear()
             guardianDashboardViewModel?.clear()
+            guardianSubjectsViewModel?.clear()
+            guardianSubjectDetailViewModel?.clear()
+            guardianScheduleViewModel?.clear()
             studentDashboardViewModel.clear()
             studentSubjectsViewModel?.clear()
             studentScheduleViewModel?.clear()
@@ -92,10 +101,16 @@ fun LuminoStudyApp(
         } else {
             if (portal.context.role == MobileRole.GUARDIAN) {
                 guardianDashboardViewModel?.clear()
+                guardianSubjectsViewModel?.clear()
+                guardianSubjectDetailViewModel?.clear()
+                guardianScheduleViewModel?.clear()
                 guardianContextViewModel?.load(portal.user.id, portal.context.schoolId)
             } else {
                 guardianContextViewModel?.clear()
                 guardianDashboardViewModel?.clear()
+                guardianSubjectsViewModel?.clear()
+                guardianSubjectDetailViewModel?.clear()
+                guardianScheduleViewModel?.clear()
             }
             if (portal.context.role == MobileRole.STUDENT) {
                 studentDashboardViewModel.confirmOnlineContext(portal.validatedNetworkRevision)
@@ -154,6 +169,9 @@ fun LuminoStudyApp(
                     GuardianChildSelectionScreen(
                         viewModel = guardianContextViewModel,
                         dashboardViewModel = guardianDashboardViewModel,
+                        subjectsViewModel = guardianSubjectsViewModel,
+                        subjectDetailViewModel = guardianSubjectDetailViewModel,
+                        scheduleViewModel = guardianScheduleViewModel,
                         activeUserId = portal.user.id,
                         activeSchoolId = portal.context.schoolId,
                         institutionName = institution.schoolName,

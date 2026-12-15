@@ -15,6 +15,13 @@ import com.wokant.luminostudy.features.guardian.dashboard.data.ConfiguredGuardia
 import com.wokant.luminostudy.features.guardian.dashboard.data.GuardianMobileDashboardApi
 import com.wokant.luminostudy.features.guardian.dashboard.data.RemoteGuardianDashboardRepository
 import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardRepository
+import com.wokant.luminostudy.features.guardian.academic.data.ConfiguredGuardianAcademicApi
+import com.wokant.luminostudy.features.guardian.academic.data.GuardianAcademicApi
+import com.wokant.luminostudy.features.guardian.academic.data.RemoteGuardianScheduleRepository
+import com.wokant.luminostudy.features.guardian.academic.data.RemoteGuardianSubjectsRepository
+import com.wokant.luminostudy.features.guardian.schedule.domain.GuardianScheduleRepository
+import com.wokant.luminostudy.features.guardian.subjects.domain.GuardianSubjectsRepository
+import com.wokant.luminostudy.features.guardian.subjects.domain.GuardianSubjectDetailRepository
 import com.wokant.luminostudy.network.AuthTokenInterceptor
 import com.wokant.luminostudy.network.ApiBaseUrl
 import com.wokant.luminostudy.network.SessionAuthenticator
@@ -109,4 +116,27 @@ object NetworkModule {
     @Singleton
     fun guardianDashboardRepository(api: GuardianMobileDashboardApi): GuardianDashboardRepository =
         RemoteGuardianDashboardRepository(api)
+
+    @Provides
+    @Singleton
+    fun guardianAcademicApi(
+        @Named("apiBaseUrl") baseUrl: String?,
+        json: Json,
+        @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>,
+    ): GuardianAcademicApi = ConfiguredGuardianAcademicApi(baseUrl, json, client)
+
+    @Provides
+    @Singleton
+    fun guardianSubjectsRepository(api: GuardianAcademicApi): GuardianSubjectsRepository =
+        RemoteGuardianSubjectsRepository(api)
+
+    @Provides
+    @Singleton
+    fun guardianSubjectDetailRepository(api: GuardianAcademicApi): GuardianSubjectDetailRepository =
+        RemoteGuardianSubjectsRepository(api)
+
+    @Provides
+    @Singleton
+    fun guardianScheduleRepository(api: GuardianAcademicApi): GuardianScheduleRepository =
+        RemoteGuardianScheduleRepository(api)
 }
