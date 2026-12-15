@@ -200,4 +200,19 @@
     <string name="student_attendance_status_late">Late</string>
     <string name="student_attendance_status_justified">Justified</string>
     <string name="student_attendance_status_unavailable">Status unavailable</string>
+    <string name="guardian_grades_title">Grades</string>
+    <string name="guardian_attendance_title">Attendance</string>
+    <string name="guardian_progress_title">Academic progress</string>
+    <string name="guardian_all_periods">All periods</string>
+    <string name="guardian_academic_empty">No academic information is available.</string>
+    <string name="guardian_grade_unavailable">Grade unavailable</string>
+    <string name="guardian_progress_error">Unable to load information. Please try again.</string>
+    <string name="guardian_tasks_total">Total tasks</string>
+    <string name="guardian_tasks_pending">Pending</string>
+    <string name="guardian_tasks_overdue">Overdue</string>
+    <string name="guardian_attendance_present">Present</string>
+    <string name="guardian_attendance_absent">Absent</string>
+    <string name="guardian_attendance_late">Late</string>
+    <string name="guardian_attendance_justified">Justified</string>
+    <string name="guardian_attendance_unknown">Unknown status</string>
 </resources>
