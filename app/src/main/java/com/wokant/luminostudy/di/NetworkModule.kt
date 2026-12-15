@@ -15,6 +15,8 @@ import com.wokant.luminostudy.features.guardian.dashboard.data.ConfiguredGuardia
 import com.wokant.luminostudy.features.guardian.dashboard.data.GuardianMobileDashboardApi
 import com.wokant.luminostudy.features.guardian.dashboard.data.RemoteGuardianDashboardRepository
 import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardRepository
+import com.wokant.luminostudy.features.guardian.notifications.domain.GuardianNotificationsRepository
+import com.wokant.luminostudy.features.guardian.notifications.data.RemoteGuardianNotificationsRepository
 import com.wokant.luminostudy.features.guardian.content.domain.GuardianContentRepository
 import com.wokant.luminostudy.features.guardian.content.data.RemoteGuardianContentRepository
 import com.wokant.luminostudy.features.guardian.progress.domain.GuardianProgressRepository
@@ -138,6 +140,12 @@ object NetworkModule {
     @Singleton
     fun guardianSubjectDetailRepository(api: GuardianAcademicApi): GuardianSubjectDetailRepository =
         RemoteGuardianSubjectsRepository(api)
+
+    @Provides
+    @Singleton
+    fun guardianNotificationsRepository(@Named("apiBaseUrl") baseUrl: String?, json: Json,
+        @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): GuardianNotificationsRepository =
+        RemoteGuardianNotificationsRepository(baseUrl, json, client)
 
     @Provides
     @Singleton

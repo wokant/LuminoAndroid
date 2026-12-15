@@ -41,6 +41,7 @@ import com.wokant.luminostudy.features.guardian.contextselection.presentation.Gu
 import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardViewModel
 import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectsViewModel
 import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectDetailViewModel
+import com.wokant.luminostudy.features.guardian.notifications.presentation.GuardianNotificationsViewModel
 import com.wokant.luminostudy.features.guardian.content.presentation.GuardianTasksViewModel
 import com.wokant.luminostudy.features.guardian.content.presentation.GuardianNewsViewModel
 import com.wokant.luminostudy.features.guardian.content.presentation.GuardianEventsViewModel
@@ -71,6 +72,7 @@ fun LuminoStudyApp(
     guardianTasksViewModel: GuardianTasksViewModel? = null,
     guardianNewsViewModel: GuardianNewsViewModel? = null,
     guardianEventsViewModel: GuardianEventsViewModel? = null,
+    guardianNotificationsViewModel: GuardianNotificationsViewModel? = null,
 ) {
     val loginState by loginViewModel.state.collectAsState()
     val user by loginViewModel.session.collectAsState()
@@ -111,6 +113,7 @@ fun LuminoStudyApp(
             guardianTasksViewModel?.clear()
             guardianNewsViewModel?.clear()
             guardianEventsViewModel?.clear()
+            guardianNotificationsViewModel?.clear()
             studentDashboardViewModel.clear()
             studentSubjectsViewModel?.clear()
             studentScheduleViewModel?.clear()
@@ -128,6 +131,7 @@ fun LuminoStudyApp(
             guardianTasksViewModel?.clear()
             guardianNewsViewModel?.clear()
             guardianEventsViewModel?.clear()
+            guardianNotificationsViewModel?.clear()
                 guardianContextViewModel?.load(portal.user.id, portal.context.schoolId)
             } else {
                 guardianContextViewModel?.clear()
@@ -141,6 +145,7 @@ fun LuminoStudyApp(
             guardianTasksViewModel?.clear()
             guardianNewsViewModel?.clear()
             guardianEventsViewModel?.clear()
+            guardianNotificationsViewModel?.clear()
             }
             if (portal.context.role == MobileRole.STUDENT) {
                 studentDashboardViewModel.confirmOnlineContext(portal.validatedNetworkRevision)
@@ -208,6 +213,7 @@ fun LuminoStudyApp(
                         tasksViewModel = guardianTasksViewModel,
                         newsViewModel = guardianNewsViewModel,
                         eventsViewModel = guardianEventsViewModel,
+                        notificationsViewModel = guardianNotificationsViewModel,
                         activeUserId = portal.user.id,
                         activeSchoolId = portal.context.schoolId,
                         institutionName = institution.schoolName,

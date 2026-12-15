@@ -12,6 +12,7 @@ import com.wokant.luminostudy.features.guardian.contextselection.presentation.Gu
 import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardViewModel
 import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectsViewModel
 import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectDetailViewModel
+import com.wokant.luminostudy.features.guardian.notifications.presentation.GuardianNotificationsViewModel
 import com.wokant.luminostudy.features.guardian.content.presentation.GuardianTasksViewModel
 import com.wokant.luminostudy.features.guardian.content.presentation.GuardianNewsViewModel
 import com.wokant.luminostudy.features.guardian.content.presentation.GuardianEventsViewModel
@@ -40,6 +41,7 @@ class MainActivity : ComponentActivity() {
     private val guardianDashboardViewModel: GuardianDashboardViewModel by viewModels()
     private val guardianSubjectsViewModel: GuardianSubjectsViewModel by viewModels()
     private val guardianSubjectDetailViewModel: GuardianSubjectDetailViewModel by viewModels()
+    private val guardianNotificationsViewModel: GuardianNotificationsViewModel by viewModels()
     private val guardianTasksViewModel: GuardianTasksViewModel by viewModels()
     private val guardianNewsViewModel: GuardianNewsViewModel by viewModels()
     private val guardianEventsViewModel: GuardianEventsViewModel by viewModels()
@@ -85,6 +87,7 @@ class MainActivity : ComponentActivity() {
                     guardianTasksViewModel,
                     guardianNewsViewModel,
                     guardianEventsViewModel,
+                    guardianNotificationsViewModel,
                 )
             }
         }
