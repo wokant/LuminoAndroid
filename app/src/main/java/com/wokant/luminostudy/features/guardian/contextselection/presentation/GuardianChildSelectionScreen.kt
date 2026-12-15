@@ -38,6 +38,12 @@ import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSu
 import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectDetailScreen
 import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianScheduleScreen
 import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianScheduleUiState
+import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianGradesViewModel
+import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianAttendanceViewModel
+import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianProgressOverviewViewModel
+import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianProgressViewModel
+import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianProgressScreen
+import com.wokant.luminostudy.features.guardian.progress.domain.GuardianProgressFeature
 import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianScheduleViewModel
 
 @Composable
@@ -47,6 +53,9 @@ fun GuardianChildSelectionScreen(
     subjectsViewModel: GuardianSubjectsViewModel? = null,
     subjectDetailViewModel: GuardianSubjectDetailViewModel? = null,
     scheduleViewModel: GuardianScheduleViewModel? = null,
+    gradesViewModel: GuardianGradesViewModel? = null,
+    attendanceViewModel: GuardianAttendanceViewModel? = null,
+    progressViewModel: GuardianProgressOverviewViewModel? = null,
     activeUserId: String,
     activeSchoolId: String,
     institutionName: String = "",
@@ -69,6 +78,13 @@ fun GuardianChildSelectionScreen(
                 mutableStateOf(GuardianAcademicDestination.DASHBOARD)
             }
             var selectedAssignmentId by remember(activeUserId, activeSchoolId, child.studentId) { mutableStateOf<String?>(null) }
+            var periodId by remember(activeUserId, activeSchoolId, child.studentId, academicDestination) { mutableStateOf<String?>(null) }
+            val progressModel: GuardianProgressViewModel? = when (academicDestination) {
+                GuardianAcademicDestination.GRADES -> gradesViewModel
+                GuardianAcademicDestination.ATTENDANCE -> attendanceViewModel
+                GuardianAcademicDestination.PROGRESS -> progressViewModel
+                else -> null
+            }
             val visibleDashboardState = dashboardViewModel.stateFor(activeUserId, activeSchoolId, child.studentId)
             LaunchedEffect(activeUserId, activeSchoolId, child.studentId) {
                 dashboardViewModel.load(activeUserId, activeSchoolId, child.studentId)
@@ -77,7 +93,10 @@ fun GuardianChildSelectionScreen(
                 else visibleDashboardState
             val academicYearId = (currentDashboardState as? GuardianDashboardUiState.Content)
                 ?.dashboard?.enrollment?.academicYear?.id
-            LaunchedEffect(academicDestination, activeUserId, activeSchoolId, child.studentId, academicYearId) {
+            LaunchedEffect(academicDestination, activeUserId, activeSchoolId, child.studentId, academicYearId, periodId) {
+                if (progressModel != null && academicYearId != null) {
+                    progressModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId, periodId)
+                }
                 when {
                     academicDestination == GuardianAcademicDestination.SUBJECTS && subjectsViewModel != null && academicYearId != null ->
                         subjectsViewModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId)
@@ -94,6 +113,16 @@ fun GuardianChildSelectionScreen(
                 }
             }
             when {
+                progressModel != null && academicYearId != null -> {
+                    val feature = progressModel.feature
+                    GuardianProgressScreen(
+                        feature = feature,
+                        state = progressModel.stateFor(activeUserId, activeSchoolId, child.studentId, academicYearId, periodId),
+                        onBack = { progressModel.clear(); academicDestination = GuardianAcademicDestination.DASHBOARD },
+                        onRetry = { progressModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId, periodId) },
+                        onPeriod = { periodId = it },
+                    )
+                }
                 academicDestination == GuardianAcademicDestination.SUBJECTS && subjectsViewModel != null -> {
                     val academicState = if (academicYearId == null) GuardianSubjectsUiState.Hidden
                     else subjectsViewModel.stateFor(activeUserId, activeSchoolId, child.studentId, academicYearId)
@@ -135,6 +164,9 @@ fun GuardianChildSelectionScreen(
                         subjectsViewModel?.clear()
                         scheduleViewModel?.clear()
                         subjectDetailViewModel?.clear()
+                        gradesViewModel?.clear()
+                        attendanceViewModel?.clear()
+                        progressViewModel?.clear()
                         dashboardViewModel.clear()
                         viewModel.clearSelectedChild()
                     },
@@ -144,6 +176,9 @@ fun GuardianChildSelectionScreen(
                     onRetry = { dashboardViewModel.load(activeUserId, activeSchoolId, child.studentId) },
                     onOpenSubjects = { academicDestination = GuardianAcademicDestination.SUBJECTS },
                     onOpenSchedule = { academicDestination = GuardianAcademicDestination.SCHEDULE },
+                    onOpenGrades = { academicDestination = GuardianAcademicDestination.GRADES },
+                    onOpenAttendance = { academicDestination = GuardianAcademicDestination.ATTENDANCE },
+                    onOpenProgress = { academicDestination = GuardianAcademicDestination.PROGRESS },
                 )
             }
         }
@@ -159,7 +194,7 @@ fun GuardianChildSelectionScreen(
     )
 }
 
-private enum class GuardianAcademicDestination { DASHBOARD, SUBJECTS, SUBJECT_DETAIL, SCHEDULE }
+private enum class GuardianAcademicDestination { DASHBOARD, SUBJECTS, SUBJECT_DETAIL, SCHEDULE, GRADES, ATTENDANCE, PROGRESS }
 
 @Composable
 private fun GuardianContextLoadingContent() {

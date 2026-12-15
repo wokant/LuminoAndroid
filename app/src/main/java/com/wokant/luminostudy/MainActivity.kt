@@ -12,6 +12,9 @@ import com.wokant.luminostudy.features.guardian.contextselection.presentation.Gu
 import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardViewModel
 import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectsViewModel
 import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectDetailViewModel
+import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianGradesViewModel
+import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianAttendanceViewModel
+import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianProgressOverviewViewModel
 import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianScheduleViewModel
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
 import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectsViewModel
@@ -34,6 +37,9 @@ class MainActivity : ComponentActivity() {
     private val guardianDashboardViewModel: GuardianDashboardViewModel by viewModels()
     private val guardianSubjectsViewModel: GuardianSubjectsViewModel by viewModels()
     private val guardianSubjectDetailViewModel: GuardianSubjectDetailViewModel by viewModels()
+    private val guardianGradesViewModel: GuardianGradesViewModel by viewModels()
+    private val guardianAttendanceViewModel: GuardianAttendanceViewModel by viewModels()
+    private val guardianProgressViewModel: GuardianProgressOverviewViewModel by viewModels()
     private val guardianScheduleViewModel: GuardianScheduleViewModel by viewModels()
 
     override fun attachBaseContext(newBase: android.content.Context) {
@@ -67,6 +73,9 @@ class MainActivity : ComponentActivity() {
                     guardianSubjectsViewModel,
                     guardianSubjectDetailViewModel,
                     guardianScheduleViewModel,
+                    guardianGradesViewModel,
+                    guardianAttendanceViewModel,
+                    guardianProgressViewModel,
                 )
             }
         }

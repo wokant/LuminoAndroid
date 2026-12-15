@@ -15,6 +15,8 @@ import com.wokant.luminostudy.features.guardian.dashboard.data.ConfiguredGuardia
 import com.wokant.luminostudy.features.guardian.dashboard.data.GuardianMobileDashboardApi
 import com.wokant.luminostudy.features.guardian.dashboard.data.RemoteGuardianDashboardRepository
 import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardRepository
+import com.wokant.luminostudy.features.guardian.progress.domain.GuardianProgressRepository
+import com.wokant.luminostudy.features.guardian.progress.data.RemoteGuardianProgressRepository
 import com.wokant.luminostudy.features.guardian.academic.data.ConfiguredGuardianAcademicApi
 import com.wokant.luminostudy.features.guardian.academic.data.GuardianAcademicApi
 import com.wokant.luminostudy.features.guardian.academic.data.RemoteGuardianScheduleRepository
@@ -134,6 +136,11 @@ object NetworkModule {
     @Singleton
     fun guardianSubjectDetailRepository(api: GuardianAcademicApi): GuardianSubjectDetailRepository =
         RemoteGuardianSubjectsRepository(api)
+
+    @Provides
+    @Singleton
+    fun guardianProgressRepository(api: GuardianAcademicApi): GuardianProgressRepository =
+        RemoteGuardianProgressRepository(api)
 
     @Provides
     @Singleton

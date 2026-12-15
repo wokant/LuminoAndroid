@@ -200,4 +200,19 @@
     <string name="student_attendance_status_late">Tardanza</string>
     <string name="student_attendance_status_justified">Justificada</string>
     <string name="student_attendance_status_unavailable">Estado no disponible</string>
+    <string name="guardian_grades_title">Calificaciones</string>
+    <string name="guardian_attendance_title">Asistencia</string>
+    <string name="guardian_progress_title">Progreso académico</string>
+    <string name="guardian_all_periods">Todos los períodos</string>
+    <string name="guardian_academic_empty">No hay información académica disponible.</string>
+    <string name="guardian_grade_unavailable">Calificación no disponible</string>
+    <string name="guardian_progress_error">No se pudo cargar la información. Inténtalo de nuevo.</string>
+    <string name="guardian_tasks_total">Total de tareas</string>
+    <string name="guardian_tasks_pending">Pendientes</string>
+    <string name="guardian_tasks_overdue">Vencidas</string>
+    <string name="guardian_attendance_present">Presente</string>
+    <string name="guardian_attendance_absent">Ausente</string>
+    <string name="guardian_attendance_late">Tarde</string>
+    <string name="guardian_attendance_justified">Justificada</string>
+    <string name="guardian_attendance_unknown">Estado desconocido</string>
 </resources>
