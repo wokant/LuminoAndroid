@@ -27,6 +27,11 @@ class TeacherAttendanceViewModelTest {
         assertEquals(2, repository.reads)
         assertEquals(TeacherAttendanceState.Uncertain, model.state.value)
         assertEquals(null, repository.expected)
+        model.load(TeacherAttendanceScope("teacher", "school", "assignment", "generation"), "2026-01-02")
+        advanceUntilIdle()
+        assertEquals(1, repository.writes)
+        assertEquals(3, repository.reads)
+        assertEquals(TeacherAttendanceState.Uncertain, model.state.value)
     }
 
     @Test fun closedPeriodCannotWrite() = runTest(dispatcher) {

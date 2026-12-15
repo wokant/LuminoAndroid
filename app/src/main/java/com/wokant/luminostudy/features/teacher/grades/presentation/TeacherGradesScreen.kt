@@ -15,17 +15,21 @@ import com.wokant.luminostudy.features.teacher.grades.domain.TeacherGradebook
 fun TeacherGradesRoute(model: TeacherGradesViewModel, scope: TeacherGradesScope, onBack: () -> Unit) {
     val observed by model.state.collectAsState()
     LaunchedEffect(scope) { model.load(scope) }
-    DisposableEffect(Unit) { onDispose { model.clear() } }
-    TeacherGradesScreen(model.stateFor(scope, observed), model::save, { model.load(scope) }, onBack)
+    val state = model.stateFor(scope, observed)
+    TeacherGradesScreen(state, model::save, { model.load(scope) }, onBack, model::discardPendingAfterReview, model.reviewedValue())
 }
 
 @Composable
 fun TeacherGradesScreen(state: TeacherGradesState, onSave: (String, String, String, String?, String?) -> Unit,
-                        onReload: () -> Unit, onBack: () -> Unit) {
+                        onReload: () -> Unit, onBack: () -> Unit, onDiscard: () -> Unit = {}, reviewedValue: String? = null) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.teacher_grades), style = MaterialTheme.typography.headlineSmall)
         when (state) {
             TeacherGradesState.Loading, is TeacherGradesState.Saving -> CircularProgressIndicator()
+            TeacherGradesState.ConnectionRequired -> {
+                Text(stringResource(R.string.connection_required_message))
+                Button(onClick = onReload) { Text(stringResource(R.string.retry_connection)) }
+            }
             TeacherGradesState.Error -> {
                 Text(stringResource(R.string.teacher_context_error))
                 Button(onClick = onReload) { Text(stringResource(R.string.retry)) }
@@ -33,6 +37,10 @@ fun TeacherGradesScreen(state: TeacherGradesState, onSave: (String, String, Stri
             is TeacherGradesState.Uncertain -> {
                 Text(stringResource(R.string.teacher_grade_uncertain))
                 Button(onClick = onReload) { Text(stringResource(R.string.teacher_check_status)) }
+                if (state.book != null) {
+                    reviewedValue?.let { Text(it) }
+                    Button(onClick = onDiscard) { Text(stringResource(R.string.teacher_discard_reviewed)) }
+                }
             }
             is TeacherGradesState.Content -> {
                 if (state.book.assessments.isEmpty() || state.book.students.isEmpty()) {

@@ -18,27 +18,31 @@ import java.time.LocalDate
 @Composable
 fun TeacherAttendanceRoute(model: TeacherAttendanceViewModel, scope: TeacherAttendanceScope, onBack: () -> Unit) {
     val observed by model.state.collectAsState()
-    var date by remember(scope) { mutableStateOf(LocalDate.now().toString()) }
+    var date by remember(scope) { mutableStateOf(model.pendingDate(scope) ?: LocalDate.now().toString()) }
     val context = LocalContext.current
     LaunchedEffect(scope, date) { model.load(scope, date) }
-    DisposableEffect(Unit) { onDispose { model.clear() } }
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button(onClick = {
+        Button(enabled = observed != TeacherAttendanceState.Uncertain && observed != TeacherAttendanceState.Saving, onClick = {
             val current = LocalDate.parse(date)
             DatePickerDialog(context, { _, year, month, day -> date = LocalDate.of(year, month + 1, day).toString() },
                 current.year, current.monthValue - 1, current.dayOfMonth).show()
         }) { Text(date) }
-        TeacherAttendanceScreen(model.stateFor(scope, date, observed), model::save, { model.load(scope, date) }, onBack)
+        TeacherAttendanceScreen(model.stateFor(scope, date, observed), model::save, { model.load(scope, date) }, onBack,
+            if (model.canDiscard()) model::discardPendingAfterReview else null, model.reviewedValue())
     }
 }
 
 @Composable
 fun TeacherAttendanceScreen(state: TeacherAttendanceState, onSave: (String, TeacherAttendanceStatus, String?) -> Unit,
-                            onReload: () -> Unit, onBack: () -> Unit) {
+                            onReload: () -> Unit, onBack: () -> Unit, onDiscard: (() -> Unit)? = null, reviewedValue: String? = null) {
     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.teacher_attendance), style = MaterialTheme.typography.headlineSmall)
         when (state) {
             TeacherAttendanceState.Loading, TeacherAttendanceState.Saving -> CircularProgressIndicator()
+            TeacherAttendanceState.ConnectionRequired -> {
+                Text(stringResource(R.string.connection_required_message))
+                Button(onClick = onReload) { Text(stringResource(R.string.retry_connection)) }
+            }
             TeacherAttendanceState.Error -> {
                 Text(stringResource(R.string.teacher_context_error))
                 Button(onClick = onReload) { Text(stringResource(R.string.retry)) }
@@ -46,6 +50,10 @@ fun TeacherAttendanceScreen(state: TeacherAttendanceState, onSave: (String, Teac
             TeacherAttendanceState.Uncertain -> {
                 Text(stringResource(R.string.teacher_attendance_uncertain))
                 Button(onClick = onReload) { Text(stringResource(R.string.teacher_check_status)) }
+                if (onDiscard != null) {
+                    reviewedValue?.let { Text(it) }
+                    Button(onClick = onDiscard) { Text(stringResource(R.string.teacher_discard_reviewed)) }
+                }
             }
             is TeacherAttendanceState.Content -> if (state.book.students.isEmpty()) Text(stringResource(R.string.teacher_no_students))
             else LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
