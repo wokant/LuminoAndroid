@@ -34,6 +34,9 @@ fun GuardianDashboardScreen(
     onOpenGrades: () -> Unit = {},
     onOpenAttendance: () -> Unit = {},
     onOpenProgress: () -> Unit = {},
+    onOpenTasks: () -> Unit = {},
+    onOpenNews: () -> Unit = {},
+    onOpenEvents: () -> Unit = {},
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(24.dp).testTag("guardianDashboard"),
@@ -48,6 +51,9 @@ fun GuardianDashboardScreen(
         }
         if (state is GuardianDashboardUiState.Content) {
             item { Button(onClick = onOpenSubjects, modifier = Modifier.fillMaxWidth().testTag("guardianOpenSubjects")) { Text(stringResource(R.string.guardian_open_subjects)) } }
+            item { Button(onClick = onOpenTasks, modifier = Modifier.fillMaxWidth().testTag("guardianOpenTasks")) { Text(stringResource(R.string.guardian_content_tasks)) } }
+            item { Button(onClick = onOpenNews, modifier = Modifier.fillMaxWidth().testTag("guardianOpenNews")) { Text(stringResource(R.string.guardian_content_news)) } }
+            item { Button(onClick = onOpenEvents, modifier = Modifier.fillMaxWidth().testTag("guardianOpenEvents")) { Text(stringResource(R.string.guardian_content_events)) } }
             item { Button(onClick = onOpenGrades, modifier = Modifier.fillMaxWidth().testTag("guardianOpenGrades")) { Text(stringResource(R.string.guardian_grades_title)) } }
             item { Button(onClick = onOpenAttendance, modifier = Modifier.fillMaxWidth().testTag("guardianOpenAttendance")) { Text(stringResource(R.string.guardian_attendance_title)) } }
             item { Button(onClick = onOpenProgress, modifier = Modifier.fillMaxWidth().testTag("guardianOpenProgress")) { Text(stringResource(R.string.guardian_progress_title)) } }

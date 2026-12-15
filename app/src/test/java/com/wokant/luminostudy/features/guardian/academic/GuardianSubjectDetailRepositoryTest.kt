@@ -60,6 +60,9 @@ class GuardianSubjectDetailRepositoryTest {
     private class RecordingApi(
         private val detailResponse: Response<GuardianSubjectDetailResponseDto>,
     ) : GuardianAcademicApi {
+        override suspend fun tasks(schoolId: String, studentId: String, academicYearId: String) = error("Not used")
+        override suspend fun news(schoolId: String, studentId: String, academicYearId: String) = error("Not used")
+        override suspend fun events(schoolId: String, studentId: String, academicYearId: String) = error("Not used")
         override suspend fun grades(schoolId: String, studentId: String, academicYearId: String, periodId: String?) =
             error("Not used by subject detail test")
         override suspend fun attendance(schoolId: String, studentId: String, academicYearId: String, periodId: String?) =
