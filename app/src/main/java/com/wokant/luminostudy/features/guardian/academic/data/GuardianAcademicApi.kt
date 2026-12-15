@@ -23,6 +23,16 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 interface GuardianAcademicApi {
+    @GET("guardian-portal/mobile/children/{studentId}/tasks")
+    suspend fun tasks(@Header("X-School-Id") schoolId: String, @Path("studentId") studentId: String,
+        @Query("academicYearId") academicYearId: String): Response<GuardianContentDto<GuardianTaskDto>>
+    @GET("guardian-portal/mobile/children/{studentId}/news")
+    suspend fun news(@Header("X-School-Id") schoolId: String, @Path("studentId") studentId: String,
+        @Query("academicYearId") academicYearId: String): Response<GuardianContentDto<GuardianNewsDto>>
+    @GET("guardian-portal/mobile/children/{studentId}/events")
+    suspend fun events(@Header("X-School-Id") schoolId: String, @Path("studentId") studentId: String,
+        @Query("academicYearId") academicYearId: String): Response<GuardianContentDto<GuardianEventDto>>
+
     @GET("guardian-portal/mobile/children/{studentId}/grades")
     suspend fun grades(@Header("X-School-Id") schoolId: String, @Path("studentId") studentId: String,
         @Query("academicYearId") academicYearId: String, @Query("academicPeriodId") periodId: String?): Response<GuardianGradesDto>
@@ -120,6 +130,9 @@ class ConfiguredGuardianAcademicApi(
 ) : GuardianAcademicApi {
     @Volatile private var delegate: GuardianAcademicApi? = null
 
+    override suspend fun tasks(schoolId: String, studentId: String, academicYearId: String) = api().tasks(schoolId, studentId, academicYearId)
+    override suspend fun news(schoolId: String, studentId: String, academicYearId: String) = api().news(schoolId, studentId, academicYearId)
+    override suspend fun events(schoolId: String, studentId: String, academicYearId: String) = api().events(schoolId, studentId, academicYearId)
     override suspend fun grades(schoolId: String, studentId: String, academicYearId: String, periodId: String?) =
         api().grades(schoolId, studentId, academicYearId, periodId)
 
@@ -207,3 +220,8 @@ class RemoteGuardianScheduleRepository(private val api: GuardianAcademicApi) : G
     val periods: List<GuardianPeriodDto>, val items: List<GuardianAttendanceItemDto>, val summary: List<GuardianAttendanceSummaryDto>)
 @Serializable data class GuardianProgressDto(val studentId: String, val academicYearId: String,
     val grades: List<GuardianGradeSummaryDto>, val attendance: List<GuardianAttendanceSummaryDto>, val tasks: GuardianTaskProgressDto)
+
+@Serializable data class GuardianContentDto<T>(val studentId: String, val academicYearId: String, val items: List<T>)
+@Serializable data class GuardianTaskDto(val id: String, val title: String, val dueAt: String? = null, val subjectName: String, val studentStatus: String)
+@Serializable data class GuardianNewsDto(val id: String, val title: String, val content: String, val publishedAt: String? = null)
+@Serializable data class GuardianEventDto(val id: String, val title: String, val description: String? = null, val startsAt: String, val endsAt: String, val location: String? = null)

@@ -215,4 +215,12 @@
     <string name="guardian_attendance_late">Late</string>
     <string name="guardian_attendance_justified">Justified</string>
     <string name="guardian_attendance_unknown">Unknown status</string>
+    <string name="guardian_content_tasks">Tasks</string>
+    <string name="guardian_content_news">News and announcements</string>
+    <string name="guardian_content_events">School events</string>
+    <string name="guardian_content_empty">No information is available.</string>
+    <string name="guardian_task_pending">Pending</string>
+    <string name="guardian_task_overdue">Overdue</string>
+    <string name="guardian_task_submitted">Submitted</string>
+    <string name="guardian_task_graded">Graded</string>
 </resources>

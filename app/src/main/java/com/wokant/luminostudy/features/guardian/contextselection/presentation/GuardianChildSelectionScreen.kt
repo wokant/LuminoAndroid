@@ -38,6 +38,12 @@ import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSu
 import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectDetailScreen
 import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianScheduleScreen
 import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianScheduleUiState
+import com.wokant.luminostudy.features.guardian.content.presentation.GuardianTasksViewModel
+import com.wokant.luminostudy.features.guardian.content.presentation.GuardianNewsViewModel
+import com.wokant.luminostudy.features.guardian.content.presentation.GuardianEventsViewModel
+import com.wokant.luminostudy.features.guardian.content.presentation.GuardianContentViewModel
+import com.wokant.luminostudy.features.guardian.content.presentation.GuardianContentScreen
+import com.wokant.luminostudy.features.guardian.content.domain.GuardianContentFeature
 import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianGradesViewModel
 import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianAttendanceViewModel
 import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianProgressOverviewViewModel
@@ -56,6 +62,9 @@ fun GuardianChildSelectionScreen(
     gradesViewModel: GuardianGradesViewModel? = null,
     attendanceViewModel: GuardianAttendanceViewModel? = null,
     progressViewModel: GuardianProgressOverviewViewModel? = null,
+    tasksViewModel: GuardianTasksViewModel? = null,
+    newsViewModel: GuardianNewsViewModel? = null,
+    eventsViewModel: GuardianEventsViewModel? = null,
     activeUserId: String,
     activeSchoolId: String,
     institutionName: String = "",
@@ -79,6 +88,12 @@ fun GuardianChildSelectionScreen(
             }
             var selectedAssignmentId by remember(activeUserId, activeSchoolId, child.studentId) { mutableStateOf<String?>(null) }
             var periodId by remember(activeUserId, activeSchoolId, child.studentId, academicDestination) { mutableStateOf<String?>(null) }
+            val contentModel: GuardianContentViewModel? = when (academicDestination) {
+                GuardianAcademicDestination.TASKS -> tasksViewModel
+                GuardianAcademicDestination.NEWS -> newsViewModel
+                GuardianAcademicDestination.EVENTS -> eventsViewModel
+                else -> null
+            }
             val progressModel: GuardianProgressViewModel? = when (academicDestination) {
                 GuardianAcademicDestination.GRADES -> gradesViewModel
                 GuardianAcademicDestination.ATTENDANCE -> attendanceViewModel
@@ -94,6 +109,9 @@ fun GuardianChildSelectionScreen(
             val academicYearId = (currentDashboardState as? GuardianDashboardUiState.Content)
                 ?.dashboard?.enrollment?.academicYear?.id
             LaunchedEffect(academicDestination, activeUserId, activeSchoolId, child.studentId, academicYearId, periodId) {
+                if (contentModel != null && academicYearId != null) {
+                    contentModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId)
+                }
                 if (progressModel != null && academicYearId != null) {
                     progressModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId, periodId)
                 }
@@ -113,6 +131,12 @@ fun GuardianChildSelectionScreen(
                 }
             }
             when {
+                contentModel != null && academicYearId != null -> {
+                    GuardianContentScreen(contentModel.feature,
+                        contentModel.stateFor(activeUserId, activeSchoolId, child.studentId, academicYearId),
+                        onBack = { contentModel.clear(); academicDestination = GuardianAcademicDestination.DASHBOARD },
+                        onRetry = { contentModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId) })
+                }
                 progressModel != null && academicYearId != null -> {
                     val feature = progressModel.feature
                     GuardianProgressScreen(
@@ -164,6 +188,9 @@ fun GuardianChildSelectionScreen(
                         subjectsViewModel?.clear()
                         scheduleViewModel?.clear()
                         subjectDetailViewModel?.clear()
+                        tasksViewModel?.clear()
+                        newsViewModel?.clear()
+                        eventsViewModel?.clear()
                         gradesViewModel?.clear()
                         attendanceViewModel?.clear()
                         progressViewModel?.clear()
@@ -179,6 +206,9 @@ fun GuardianChildSelectionScreen(
                     onOpenGrades = { academicDestination = GuardianAcademicDestination.GRADES },
                     onOpenAttendance = { academicDestination = GuardianAcademicDestination.ATTENDANCE },
                     onOpenProgress = { academicDestination = GuardianAcademicDestination.PROGRESS },
+                    onOpenTasks = { academicDestination = GuardianAcademicDestination.TASKS },
+                    onOpenNews = { academicDestination = GuardianAcademicDestination.NEWS },
+                    onOpenEvents = { academicDestination = GuardianAcademicDestination.EVENTS },
                 )
             }
         }
@@ -194,7 +224,7 @@ fun GuardianChildSelectionScreen(
     )
 }
 
-private enum class GuardianAcademicDestination { DASHBOARD, SUBJECTS, SUBJECT_DETAIL, SCHEDULE, GRADES, ATTENDANCE, PROGRESS }
+private enum class GuardianAcademicDestination { DASHBOARD, SUBJECTS, SUBJECT_DETAIL, SCHEDULE, GRADES, ATTENDANCE, PROGRESS, TASKS, NEWS, EVENTS }
 
 @Composable
 private fun GuardianContextLoadingContent() {
