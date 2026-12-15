@@ -14,12 +14,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.wokant.luminostudy.features.teacher.studentsschedule.presentation.TeacherAcademicPage
 import com.wokant.luminostudy.R
 import com.wokant.luminostudy.features.teacher.dashboard.presentation.TeacherDashboardScreen
 import com.wokant.luminostudy.features.teacher.dashboard.presentation.TeacherDashboardViewModel
@@ -28,6 +32,7 @@ import com.wokant.luminostudy.features.teacher.dashboard.presentation.TeacherDas
 fun TeacherContextRoute(
     viewModel: TeacherContextViewModel,
     dashboardViewModel: TeacherDashboardViewModel,
+    academicViewModel: com.wokant.luminostudy.features.teacher.studentsschedule.presentation.TeacherAcademicViewModel,
     userId: String,
     schoolId: String,
     institutionName: String,
@@ -38,9 +43,24 @@ fun TeacherContextRoute(
     val observed by viewModel.state.collectAsState()
     LaunchedEffect(userId, schoolId) { viewModel.load(userId, schoolId) }
     val scopedState = if (observed == TeacherContextUiState.Hidden) observed else viewModel.stateFor(userId, schoolId)
+    var page by remember(userId, schoolId) { mutableStateOf<TeacherAcademicPage?>(null) }
+    val selected = (scopedState as? TeacherContextUiState.Content)?.let { content ->
+        content.assignments.firstOrNull { it.id == content.selectedId }
+    }
+    if (page != null && selected != null) {
+        com.wokant.luminostudy.features.teacher.studentsschedule.presentation.TeacherAcademicRoute(
+            academicViewModel,
+            com.wokant.luminostudy.features.teacher.studentsschedule.presentation.TeacherAcademicScope(
+                userId, schoolId, selected.id, selected.academicYear.id, page!!,
+            ),
+            onBack = { page = null },
+        )
+        return
+    }
     TeacherContextSelectionScreen(
         state = scopedState,
         dashboardViewModel = dashboardViewModel,
+        onOpen = { page = it },
         institutionName = institutionName,
         onSelect = viewModel::select,
         onChangeAssignment = viewModel::clearSelection,
@@ -55,6 +75,7 @@ fun TeacherContextRoute(
 fun TeacherContextSelectionScreen(
     state: TeacherContextUiState,
     dashboardViewModel: TeacherDashboardViewModel,
+    onOpen: (TeacherAcademicPage) -> Unit = {},
     institutionName: String,
     onSelect: (String) -> Unit,
     onChangeAssignment: () -> Unit,
@@ -89,6 +110,7 @@ fun TeacherContextSelectionScreen(
                             content = content,
                             onSelect = { id -> dashboardViewModel.authorizedSelection(content, id)?.let(onSelect) },
                             onChangeAssignment = onChangeAssignment,
+                            onOpen = onOpen,
                             modifier = Modifier.weight(1f),
                         )
                     }
