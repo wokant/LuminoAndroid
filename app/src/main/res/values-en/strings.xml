@@ -247,4 +247,12 @@
     <string name="teacher_no_classes">No scheduled classes</string>
     <string name="teacher_back_home">Back to home</string>
     <string name="teacher_day_number">Day %1$d</string>
+    <string name="teacher_grades">Teacher grades</string>
+    <string name="teacher_grade_uncertain">The result could not be confirmed. Check the current grade before recording another.</string>
+    <string name="teacher_check_status">Check status</string>
+    <string name="teacher_no_grades">No grades available</string>
+    <string name="teacher_grade_score">Grade</string>
+    <string name="teacher_grade_comment">Comment</string>
+    <string name="teacher_grade_reason">Reason for change</string>
+    <string name="teacher_save_grade">Save</string>
 </resources>

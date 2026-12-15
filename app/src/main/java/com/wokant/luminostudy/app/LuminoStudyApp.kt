@@ -36,6 +36,7 @@ import com.wokant.luminostudy.features.student.schedule.presentation.StudentSche
 import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesViewModel
 import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceViewModel
 import com.wokant.luminostudy.auth.domain.model.MobileRole
+import com.wokant.luminostudy.features.teacher.grades.presentation.TeacherGradesViewModel
 import com.wokant.luminostudy.features.teacher.studentsschedule.presentation.TeacherAcademicViewModel
 import com.wokant.luminostudy.features.teacher.dashboard.presentation.TeacherDashboardViewModel
 import com.wokant.luminostudy.features.teacher.contextselection.presentation.TeacherContextViewModel
@@ -80,6 +81,7 @@ fun LuminoStudyApp(
     teacherContextViewModel: TeacherContextViewModel? = null,
     teacherDashboardViewModel: TeacherDashboardViewModel? = null,
     teacherAcademicViewModel: TeacherAcademicViewModel? = null,
+    teacherGradesViewModel: TeacherGradesViewModel? = null,
 ) {
     val loginState by loginViewModel.state.collectAsState()
     val user by loginViewModel.session.collectAsState()
@@ -110,6 +112,7 @@ fun LuminoStudyApp(
         val portal = portalContext
         if (portal?.context?.role != MobileRole.TEACHER) teacherContextViewModel?.clear()
         teacherAcademicViewModel?.clear()
+        teacherGradesViewModel?.clear()
         if (portal == null) {
             guardianContextViewModel?.clear()
             guardianDashboardViewModel?.clear()
@@ -231,11 +234,12 @@ fun LuminoStudyApp(
                         onLogout = loginViewModel::logout,
                         onRetry = { guardianContextViewModel.load(portal.user.id, portal.context.schoolId) },
                     )
-                } else if (portal.context.role == MobileRole.TEACHER && teacherContextViewModel != null && teacherDashboardViewModel != null && teacherAcademicViewModel != null) {
+                } else if (portal.context.role == MobileRole.TEACHER && teacherContextViewModel != null && teacherDashboardViewModel != null && teacherAcademicViewModel != null && teacherGradesViewModel != null) {
                     TeacherContextRoute(
                         viewModel = teacherContextViewModel,
                         dashboardViewModel = teacherDashboardViewModel,
                         academicViewModel = teacherAcademicViewModel,
+                        gradesViewModel = teacherGradesViewModel,
                         userId = portal.user.id,
                         schoolId = portal.context.schoolId,
                         institutionName = institution.schoolName,

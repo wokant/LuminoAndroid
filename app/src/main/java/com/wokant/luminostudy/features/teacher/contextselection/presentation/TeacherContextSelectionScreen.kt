@@ -32,6 +32,7 @@ import com.wokant.luminostudy.features.teacher.dashboard.presentation.TeacherDas
 fun TeacherContextRoute(
     viewModel: TeacherContextViewModel,
     dashboardViewModel: TeacherDashboardViewModel,
+    gradesViewModel: com.wokant.luminostudy.features.teacher.grades.presentation.TeacherGradesViewModel,
     academicViewModel: com.wokant.luminostudy.features.teacher.studentsschedule.presentation.TeacherAcademicViewModel,
     userId: String,
     schoolId: String,
@@ -44,8 +45,17 @@ fun TeacherContextRoute(
     LaunchedEffect(userId, schoolId) { viewModel.load(userId, schoolId) }
     val scopedState = if (observed == TeacherContextUiState.Hidden) observed else viewModel.stateFor(userId, schoolId)
     var page by remember(userId, schoolId) { mutableStateOf<TeacherAcademicPage?>(null) }
+    var grades by remember(userId, schoolId) { mutableStateOf(false) }
     val selected = (scopedState as? TeacherContextUiState.Content)?.let { content ->
         content.assignments.firstOrNull { it.id == content.selectedId }
+    }
+    if (grades && selected != null) {
+        com.wokant.luminostudy.features.teacher.grades.presentation.TeacherGradesRoute(
+            gradesViewModel, com.wokant.luminostudy.features.teacher.grades.presentation.TeacherGradesScope(
+                userId, schoolId, selected.id, "$userId|$schoolId|${selected.id}",
+            ), onBack = { grades = false },
+        )
+        return
     }
     if (page != null && selected != null) {
         com.wokant.luminostudy.features.teacher.studentsschedule.presentation.TeacherAcademicRoute(
@@ -61,6 +71,7 @@ fun TeacherContextRoute(
         state = scopedState,
         dashboardViewModel = dashboardViewModel,
         onOpen = { page = it },
+        onGrades = { grades = true },
         institutionName = institutionName,
         onSelect = viewModel::select,
         onChangeAssignment = viewModel::clearSelection,
@@ -76,6 +87,7 @@ fun TeacherContextSelectionScreen(
     state: TeacherContextUiState,
     dashboardViewModel: TeacherDashboardViewModel,
     onOpen: (TeacherAcademicPage) -> Unit = {},
+    onGrades: () -> Unit = {},
     institutionName: String,
     onSelect: (String) -> Unit,
     onChangeAssignment: () -> Unit,
@@ -111,6 +123,7 @@ fun TeacherContextSelectionScreen(
                             onSelect = { id -> dashboardViewModel.authorizedSelection(content, id)?.let(onSelect) },
                             onChangeAssignment = onChangeAssignment,
                             onOpen = onOpen,
+                            onGrades = onGrades,
                             modifier = Modifier.weight(1f),
                         )
                     }
