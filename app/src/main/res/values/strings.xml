@@ -247,4 +247,12 @@
     <string name="teacher_no_classes">Sin clases programadas</string>
     <string name="teacher_back_home">Volver al inicio</string>
     <string name="teacher_day_number">Día %1$d</string>
+    <string name="teacher_grades">Calificaciones docentes</string>
+    <string name="teacher_grade_uncertain">No se pudo confirmar el resultado. Consulta el estado antes de registrar otra calificación.</string>
+    <string name="teacher_check_status">Consultar estado</string>
+    <string name="teacher_no_grades">Sin calificaciones disponibles</string>
+    <string name="teacher_grade_score">Calificación</string>
+    <string name="teacher_grade_comment">Comentario</string>
+    <string name="teacher_grade_reason">Motivo de modificación</string>
+    <string name="teacher_save_grade">Guardar</string>
 </resources>

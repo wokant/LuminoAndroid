@@ -8,6 +8,8 @@ import com.wokant.luminostudy.features.teacher.studentsschedule.data.ConfiguredT
 import com.wokant.luminostudy.features.teacher.studentsschedule.data.TeacherAcademicApi
 import com.wokant.luminostudy.features.teacher.studentsschedule.data.RemoteTeacherAcademicRepository
 import com.wokant.luminostudy.features.teacher.studentsschedule.domain.TeacherAcademicRepository
+import com.wokant.luminostudy.features.teacher.grades.data.*
+import com.wokant.luminostudy.features.teacher.grades.domain.TeacherGradesRepository
 import com.wokant.luminostudy.BuildConfig
 import com.wokant.luminostudy.auth.data.remote.AuthApi
 import com.wokant.luminostudy.auth.data.remote.ConfiguredAuthApi
@@ -104,6 +106,34 @@ object NetworkModule {
         json: Json,
         @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>
     ): StudentDashboardApi = ConfiguredStudentDashboardApi(baseUrl, json, client)
+
+    @Provides
+    @Singleton
+    fun teacherGradesApi(@Named("apiBaseUrl") baseUrl: String?, json: Json,
+        @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): TeacherGradesApi =
+        ConfiguredTeacherGradesApi(baseUrl, json, javax.inject.Provider {
+            // Academic writes must not be replayed by the session authenticator.
+            client.get().newBuilder().authenticator(okhttp3.Authenticator.NONE)
+                .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false)
+                .addInterceptor { chain ->
+                    val request = chain.request()
+                    val body = request.body
+                    if (request.method != "POST" || body == null) chain.proceed(request)
+                    else {
+                        val once = object : okhttp3.RequestBody() {
+                            override fun contentType() = body.contentType()
+                            override fun contentLength() = body.contentLength()
+                            override fun isOneShot() = true
+                            override fun writeTo(sink: okio.BufferedSink) = body.writeTo(sink)
+                        }
+                        chain.proceed(request.newBuilder().method(request.method, once).build())
+                    }
+                }.build()
+        })
+
+    @Provides
+    @Singleton
+    fun teacherGradesRepository(api: TeacherGradesApi): TeacherGradesRepository = RemoteTeacherGradesRepository(api)
 
     @Provides
     @Singleton

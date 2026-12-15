@@ -16,7 +16,10 @@ private val assignment = TeacherAssignment(
 
 @Composable
 private fun TeacherContextPreview(state: TeacherContextUiState) = PreviewFrame {
-    TeacherContextSelectionScreen(state, TeacherDashboardViewModel(), {}, "Institución de ejemplo", {}, {}, {}, {}, {}, {})
+    TeacherContextSelectionScreen(
+        state = state, dashboardViewModel = TeacherDashboardViewModel(), institutionName = "Institución de ejemplo",
+        onSelect = {}, onChangeAssignment = {}, onChangeInstitution = {}, onChangeRole = {}, onLogout = {}, onRetry = {},
+    )
 }
 
 @Preview(name = "Teacher · contenido · ES", locale = "es", showBackground = true)
