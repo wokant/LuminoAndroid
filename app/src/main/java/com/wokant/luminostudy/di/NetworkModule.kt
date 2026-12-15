@@ -10,6 +10,8 @@ import com.wokant.luminostudy.features.teacher.studentsschedule.data.RemoteTeach
 import com.wokant.luminostudy.features.teacher.studentsschedule.domain.TeacherAcademicRepository
 import com.wokant.luminostudy.features.teacher.grades.data.*
 import com.wokant.luminostudy.features.teacher.grades.domain.TeacherGradesRepository
+import com.wokant.luminostudy.features.teacher.attendance.data.*
+import com.wokant.luminostudy.features.teacher.attendance.domain.TeacherAttendanceRepository
 import com.wokant.luminostudy.BuildConfig
 import com.wokant.luminostudy.auth.data.remote.AuthApi
 import com.wokant.luminostudy.auth.data.remote.ConfiguredAuthApi
@@ -109,11 +111,27 @@ object NetworkModule {
 
     @Provides
     @Singleton
+    fun teacherAttendanceApi(@Named("apiBaseUrl") baseUrl: String?, json: Json,
+        @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): TeacherAttendanceApi =
+        ConfiguredTeacherAttendanceApi(baseUrl, json, academicWriteClient(client))
+
+    @Provides
+    @Singleton
+    fun teacherAttendanceRepository(api: TeacherAttendanceApi): TeacherAttendanceRepository = RemoteTeacherAttendanceRepository(api)
+
+    @Provides
+    @Singleton
     fun teacherGradesApi(@Named("apiBaseUrl") baseUrl: String?, json: Json,
         @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): TeacherGradesApi =
-        ConfiguredTeacherGradesApi(baseUrl, json, javax.inject.Provider {
+        ConfiguredTeacherGradesApi(baseUrl, json, academicWriteClient(client))
+
+    private fun academicWriteClient(client: javax.inject.Provider<OkHttpClient>): javax.inject.Provider<OkHttpClient> =
+        javax.inject.Provider {
             // Academic writes must not be replayed by the session authenticator.
-            client.get().newBuilder().authenticator(okhttp3.Authenticator.NONE)
+            val session = client.get()
+            session.newBuilder().authenticator { route, response ->
+                if (response.request.method in setOf("GET", "HEAD")) session.authenticator.authenticate(route, response) else null
+            }
                 .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false)
                 .addInterceptor { chain ->
                     val request = chain.request()
@@ -129,7 +147,7 @@ object NetworkModule {
                         chain.proceed(request.newBuilder().method(request.method, once).build())
                     }
                 }.build()
-        })
+        }
 
     @Provides
     @Singleton
