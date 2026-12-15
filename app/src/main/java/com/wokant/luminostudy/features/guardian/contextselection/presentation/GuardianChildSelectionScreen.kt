@@ -17,6 +17,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -27,11 +30,23 @@ import com.wokant.luminostudy.features.guardian.contextselection.domain.Guardian
 import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardUiState
 import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardViewModel
 import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardScreen
+import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectsScreen
+import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectsUiState
+import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectsViewModel
+import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectDetailViewModel
+import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectDetailUiState
+import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectDetailScreen
+import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianScheduleScreen
+import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianScheduleUiState
+import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianScheduleViewModel
 
 @Composable
 fun GuardianChildSelectionScreen(
     viewModel: GuardianContextViewModel,
     dashboardViewModel: GuardianDashboardViewModel? = null,
+    subjectsViewModel: GuardianSubjectsViewModel? = null,
+    subjectDetailViewModel: GuardianSubjectDetailViewModel? = null,
+    scheduleViewModel: GuardianScheduleViewModel? = null,
     activeUserId: String,
     activeSchoolId: String,
     institutionName: String = "",
@@ -50,23 +65,87 @@ fun GuardianChildSelectionScreen(
             LaunchedEffect(state.selectedChildId) { viewModel.clearSelectedChild() }
             GuardianContextLoadingContent()
         } else {
+            var academicDestination by remember(activeUserId, activeSchoolId, child.studentId) {
+                mutableStateOf(GuardianAcademicDestination.DASHBOARD)
+            }
+            var selectedAssignmentId by remember(activeUserId, activeSchoolId, child.studentId) { mutableStateOf<String?>(null) }
             val visibleDashboardState = dashboardViewModel.stateFor(activeUserId, activeSchoolId, child.studentId)
             LaunchedEffect(activeUserId, activeSchoolId, child.studentId) {
                 dashboardViewModel.load(activeUserId, activeSchoolId, child.studentId)
             }
-            GuardianDashboardScreen(
-                institutionName = institutionName,
-                state = if (visibleDashboardState == GuardianDashboardUiState.Hidden) GuardianDashboardUiState.Loading
-                else visibleDashboardState,
-                onChangeChild = {
-                    dashboardViewModel.clear()
-                    viewModel.clearSelectedChild()
-                },
-                onChangeInstitution = onChangeInstitution,
-                onChangeRole = onChangeRole,
-                onLogout = onLogout,
-                onRetry = { dashboardViewModel.load(activeUserId, activeSchoolId, child.studentId) },
-            )
+            val currentDashboardState = if (visibleDashboardState == GuardianDashboardUiState.Hidden) GuardianDashboardUiState.Loading
+                else visibleDashboardState
+            val academicYearId = (currentDashboardState as? GuardianDashboardUiState.Content)
+                ?.dashboard?.enrollment?.academicYear?.id
+            LaunchedEffect(academicDestination, activeUserId, activeSchoolId, child.studentId, academicYearId) {
+                when {
+                    academicDestination == GuardianAcademicDestination.SUBJECTS && subjectsViewModel != null && academicYearId != null ->
+                        subjectsViewModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId)
+                    academicDestination == GuardianAcademicDestination.SCHEDULE && scheduleViewModel != null && academicYearId != null ->
+                        scheduleViewModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId)
+                    academicDestination == GuardianAcademicDestination.SUBJECT_DETAIL && subjectDetailViewModel != null &&
+                        academicYearId != null && selectedAssignmentId != null ->
+                        subjectDetailViewModel.load(activeUserId, activeSchoolId, child.studentId, selectedAssignmentId!!, academicYearId)
+                    else -> {
+                        subjectsViewModel?.clear()
+                        scheduleViewModel?.clear()
+                        subjectDetailViewModel?.clear()
+                    }
+                }
+            }
+            when {
+                academicDestination == GuardianAcademicDestination.SUBJECTS && subjectsViewModel != null -> {
+                    val academicState = if (academicYearId == null) GuardianSubjectsUiState.Hidden
+                    else subjectsViewModel.stateFor(activeUserId, activeSchoolId, child.studentId, academicYearId)
+                    GuardianSubjectsScreen(
+                        state = academicState,
+                        onBack = { academicDestination = GuardianAcademicDestination.DASHBOARD },
+                        onRetry = { if (academicYearId != null) subjectsViewModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId) },
+                        onOpenSubject = { subject ->
+                            selectedAssignmentId = subject.assignmentId
+                            academicDestination = GuardianAcademicDestination.SUBJECT_DETAIL
+                        },
+                    )
+                }
+                academicDestination == GuardianAcademicDestination.SUBJECT_DETAIL && subjectDetailViewModel != null && selectedAssignmentId != null -> {
+                    val assignmentId = selectedAssignmentId!!
+                    val detailState = if (academicYearId == null) GuardianSubjectDetailUiState.Hidden
+                    else subjectDetailViewModel.stateFor(activeUserId, activeSchoolId, child.studentId, assignmentId, academicYearId)
+                    GuardianSubjectDetailScreen(
+                        state = detailState,
+                        onBack = { academicDestination = GuardianAcademicDestination.SUBJECTS },
+                        onRetry = {
+                            if (academicYearId != null) subjectDetailViewModel.load(activeUserId, activeSchoolId, child.studentId, assignmentId, academicYearId)
+                        },
+                    )
+                }
+                academicDestination == GuardianAcademicDestination.SCHEDULE && scheduleViewModel != null -> {
+                    val academicState = if (academicYearId == null) GuardianScheduleUiState.Hidden
+                    else scheduleViewModel.stateFor(activeUserId, activeSchoolId, child.studentId, academicYearId)
+                    GuardianScheduleScreen(
+                        state = academicState,
+                        onBack = { academicDestination = GuardianAcademicDestination.DASHBOARD },
+                        onRetry = { if (academicYearId != null) scheduleViewModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId) },
+                    )
+                }
+                else -> GuardianDashboardScreen(
+                    institutionName = institutionName,
+                    state = currentDashboardState,
+                    onChangeChild = {
+                        subjectsViewModel?.clear()
+                        scheduleViewModel?.clear()
+                        subjectDetailViewModel?.clear()
+                        dashboardViewModel.clear()
+                        viewModel.clearSelectedChild()
+                    },
+                    onChangeInstitution = onChangeInstitution,
+                    onChangeRole = onChangeRole,
+                    onLogout = onLogout,
+                    onRetry = { dashboardViewModel.load(activeUserId, activeSchoolId, child.studentId) },
+                    onOpenSubjects = { academicDestination = GuardianAcademicDestination.SUBJECTS },
+                    onOpenSchedule = { academicDestination = GuardianAcademicDestination.SCHEDULE },
+                )
+            }
         }
         return
     }
@@ -79,6 +158,8 @@ fun GuardianChildSelectionScreen(
         onRetry = onRetry,
     )
 }
+
+private enum class GuardianAcademicDestination { DASHBOARD, SUBJECTS, SUBJECT_DETAIL, SCHEDULE }
 
 @Composable
 private fun GuardianContextLoadingContent() {

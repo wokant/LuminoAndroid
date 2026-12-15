@@ -1,0 +1,174 @@
+package com.wokant.luminostudy.features.guardian.academic.data
+
+import com.wokant.luminostudy.features.guardian.schedule.domain.GuardianScheduleEntry
+import com.wokant.luminostudy.features.guardian.schedule.domain.GuardianScheduleRepository
+import com.wokant.luminostudy.features.guardian.subjects.domain.GuardianSubject
+import com.wokant.luminostudy.features.guardian.subjects.domain.GuardianSubjectDetail
+import com.wokant.luminostudy.features.guardian.subjects.domain.GuardianSubjectDetailRepository
+import com.wokant.luminostudy.features.guardian.subjects.domain.GuardianSubjectSchedule
+import com.wokant.luminostudy.features.guardian.subjects.domain.GuardianSubjectsRepository
+import com.wokant.luminostudy.network.ApiBaseUrl
+import com.wokant.luminostudy.network.ApiFailure
+import javax.inject.Provider
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import retrofit2.Response
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import retrofit2.http.GET
+import retrofit2.http.Header
+import retrofit2.http.Path
+import retrofit2.http.Query
+
+interface GuardianAcademicApi {
+    @GET("guardian-portal/mobile/children/{studentId}/subjects")
+    suspend fun subjects(
+        @Header("X-School-Id") schoolId: String,
+        @Path("studentId") studentId: String,
+        @Query("academicYearId") academicYearId: String,
+    ): Response<GuardianSubjectsResponseDto>
+
+    @GET("guardian-portal/mobile/children/{studentId}/subjects/{assignmentId}")
+    suspend fun subjectDetail(
+        @Header("X-School-Id") schoolId: String,
+        @Path("studentId") studentId: String,
+        @Path("assignmentId") assignmentId: String,
+        @Query("academicYearId") academicYearId: String,
+    ): Response<GuardianSubjectDetailResponseDto>
+
+    @GET("guardian-portal/mobile/children/{studentId}/schedule")
+    suspend fun schedule(
+        @Header("X-School-Id") schoolId: String,
+        @Path("studentId") studentId: String,
+        @Query("academicYearId") academicYearId: String,
+    ): Response<GuardianScheduleResponseDto>
+}
+
+@Serializable
+data class GuardianSubjectDto(
+    val assignmentId: String,
+    val subjectId: String,
+    val name: String,
+    val code: String? = null,
+)
+
+@Serializable
+data class GuardianSubjectsResponseDto(
+    val studentId: String,
+    val academicYearId: String,
+    val items: List<GuardianSubjectDto> = emptyList(),
+)
+
+@Serializable
+data class GuardianSubjectDetailScheduleDto(
+    val dayOfWeek: Int,
+    val startsAt: String,
+    val endsAt: String,
+    val room: String? = null,
+)
+
+@Serializable
+data class GuardianSubjectDetailResponseDto(
+    val studentId: String,
+    val academicYearId: String,
+    val assignmentId: String,
+    val subjectId: String,
+    val name: String,
+    val code: String? = null,
+    val schedule: List<GuardianSubjectDetailScheduleDto> = emptyList(),
+)
+
+@Serializable
+data class GuardianScheduleItemDto(
+    val id: String,
+    val assignmentId: String,
+    val dayOfWeek: Int,
+    val startsAt: String,
+    val endsAt: String,
+    val room: String? = null,
+    val subject: GuardianScheduleSubjectDto,
+)
+
+@Serializable
+data class GuardianScheduleSubjectDto(val name: String)
+
+@Serializable
+data class GuardianScheduleResponseDto(
+    val studentId: String,
+    val academicYearId: String,
+    val items: List<GuardianScheduleItemDto> = emptyList(),
+)
+
+class ConfiguredGuardianAcademicApi(
+    private val baseUrl: String?,
+    private val json: Json,
+    private val client: Provider<OkHttpClient>,
+) : GuardianAcademicApi {
+    @Volatile private var delegate: GuardianAcademicApi? = null
+
+    override suspend fun subjects(schoolId: String, studentId: String, academicYearId: String) =
+        api().subjects(schoolId, studentId, academicYearId)
+
+    override suspend fun subjectDetail(schoolId: String, studentId: String, assignmentId: String, academicYearId: String) =
+        api().subjectDetail(schoolId, studentId, assignmentId, academicYearId)
+
+    override suspend fun schedule(schoolId: String, studentId: String, academicYearId: String) =
+        api().schedule(schoolId, studentId, academicYearId)
+
+    private fun api(): GuardianAcademicApi = delegate ?: synchronized(this) {
+        delegate ?: Retrofit.Builder()
+            .baseUrl(ApiBaseUrl.requireConfigured(baseUrl))
+            .client(client.get())
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(GuardianAcademicApi::class.java)
+            .also { delegate = it }
+    }
+}
+
+class RemoteGuardianSubjectsRepository(private val api: GuardianAcademicApi) : GuardianSubjectsRepository, GuardianSubjectDetailRepository {
+    override suspend fun load(schoolId: String, studentId: String, academicYearId: String): List<GuardianSubject> {
+        if (schoolId.isBlank() || studentId.isBlank() || academicYearId.isBlank()) throw ApiFailure.InvalidResponse
+        val response = api.subjects(schoolId, studentId, academicYearId)
+        if (!response.isSuccessful) throw ApiFailure.Http(response.code(), null)
+        val body = response.body() ?: throw ApiFailure.InvalidResponse
+        if (body.studentId != studentId || body.academicYearId != academicYearId || body.items.any {
+                it.assignmentId.isBlank() || it.subjectId.isBlank() || it.name.isBlank()
+            }
+        ) throw ApiFailure.InvalidResponse
+        return body.items.map { GuardianSubject(it.assignmentId, it.subjectId, it.name, it.code) }
+    }
+
+    override suspend fun loadDetail(schoolId: String, studentId: String, assignmentId: String, academicYearId: String): GuardianSubjectDetail {
+        if (schoolId.isBlank() || studentId.isBlank() || assignmentId.isBlank() || academicYearId.isBlank()) throw ApiFailure.InvalidResponse
+        val response = api.subjectDetail(schoolId, studentId, assignmentId, academicYearId)
+        if (!response.isSuccessful) throw ApiFailure.Http(response.code(), null)
+        val body = response.body() ?: throw ApiFailure.InvalidResponse
+        if (body.studentId != studentId || body.academicYearId != academicYearId || body.assignmentId != assignmentId ||
+            body.subjectId.isBlank() || body.name.isBlank() || body.schedule.any { it.startsAt.isBlank() || it.endsAt.isBlank() }
+        ) throw ApiFailure.InvalidResponse
+        return GuardianSubjectDetail(
+            body.assignmentId, body.subjectId, body.name, body.code,
+            body.schedule.map { GuardianSubjectSchedule(it.dayOfWeek, it.startsAt, it.endsAt, it.room) },
+        )
+    }
+}
+
+class RemoteGuardianScheduleRepository(private val api: GuardianAcademicApi) : GuardianScheduleRepository {
+    override suspend fun load(schoolId: String, studentId: String, academicYearId: String): List<GuardianScheduleEntry> {
+        if (schoolId.isBlank() || studentId.isBlank() || academicYearId.isBlank()) throw ApiFailure.InvalidResponse
+        val response = api.schedule(schoolId, studentId, academicYearId)
+        if (!response.isSuccessful) throw ApiFailure.Http(response.code(), null)
+        val body = response.body() ?: throw ApiFailure.InvalidResponse
+        if (body.studentId != studentId || body.academicYearId != academicYearId || body.items.any {
+                it.id.isBlank() || it.assignmentId.isBlank() || it.subject.name.isBlank() ||
+                    it.startsAt.isBlank() || it.endsAt.isBlank()
+            }
+        ) throw ApiFailure.InvalidResponse
+        return body.items.map {
+            GuardianScheduleEntry(it.id, it.assignmentId, it.dayOfWeek, it.startsAt, it.endsAt, it.room, it.subject.name)
+        }
+    }
+}

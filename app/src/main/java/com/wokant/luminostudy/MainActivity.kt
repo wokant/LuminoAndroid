@@ -10,6 +10,9 @@ import com.wokant.luminostudy.auth.presentation.LoginViewModel
 import com.wokant.luminostudy.auth.presentation.MobileContextViewModel
 import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianContextViewModel
 import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardViewModel
+import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectsViewModel
+import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectDetailViewModel
+import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianScheduleViewModel
 import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardViewModel
 import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectsViewModel
 import com.wokant.luminostudy.features.student.schedule.presentation.StudentScheduleViewModel
@@ -29,6 +32,9 @@ class MainActivity : ComponentActivity() {
     private val studentAttendanceViewModel: StudentAttendanceViewModel by viewModels()
     private val guardianContextViewModel: GuardianContextViewModel by viewModels()
     private val guardianDashboardViewModel: GuardianDashboardViewModel by viewModels()
+    private val guardianSubjectsViewModel: GuardianSubjectsViewModel by viewModels()
+    private val guardianSubjectDetailViewModel: GuardianSubjectDetailViewModel by viewModels()
+    private val guardianScheduleViewModel: GuardianScheduleViewModel by viewModels()
 
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(com.wokant.luminostudy.app.AppLocale.wrap(newBase))
@@ -58,6 +64,9 @@ class MainActivity : ComponentActivity() {
                     studentAttendanceViewModel,
                     guardianContextViewModel,
                     guardianDashboardViewModel,
+                    guardianSubjectsViewModel,
+                    guardianSubjectDetailViewModel,
+                    guardianScheduleViewModel,
                 )
             }
         }
