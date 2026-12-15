@@ -238,4 +238,7 @@
     <string name="teacher_context_error">Could not load the teacher context.</string>
     <string name="teacher_change_assignment">Change assignment</string>
     <string name="teacher_select_assignment">Select a teaching assignment</string>
+    <string name="teacher_dashboard_title">Teacher home</string>
+    <string name="teacher_active_assignment">Active assignment</string>
+    <string name="teacher_courses">Courses and subjects</string>
 </resources>

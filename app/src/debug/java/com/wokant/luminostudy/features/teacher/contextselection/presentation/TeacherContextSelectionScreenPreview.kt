@@ -5,6 +5,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.wokant.luminostudy.features.teacher.contextselection.domain.TeacherAssignment
 import com.wokant.luminostudy.features.teacher.contextselection.domain.TeacherReference
 import com.wokant.luminostudy.previewsupport.PreviewFrame
+import com.wokant.luminostudy.features.teacher.dashboard.presentation.TeacherDashboardViewModel
 
 private val assignment = TeacherAssignment(
     "synthetic-assignment",
@@ -15,7 +16,7 @@ private val assignment = TeacherAssignment(
 
 @Composable
 private fun TeacherContextPreview(state: TeacherContextUiState) = PreviewFrame {
-    TeacherContextSelectionScreen(state, "Institución de ejemplo", {}, {}, {}, {}, {}, {})
+    TeacherContextSelectionScreen(state, TeacherDashboardViewModel(), "Institución de ejemplo", {}, {}, {}, {}, {}, {})
 }
 
 @Preview(name = "Teacher · contenido · ES", locale = "es", showBackground = true)

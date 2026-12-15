@@ -238,4 +238,7 @@
     <string name="teacher_context_error">No se pudo cargar el contexto docente.</string>
     <string name="teacher_change_assignment">Cambiar asignación</string>
     <string name="teacher_select_assignment">Selecciona una asignación docente</string>
+    <string name="teacher_dashboard_title">Inicio docente</string>
+    <string name="teacher_active_assignment">Asignación activa</string>
+    <string name="teacher_courses">Cursos y asignaturas</string>
 </resources>
