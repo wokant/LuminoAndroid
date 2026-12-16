@@ -67,6 +67,7 @@ import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardView
 import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectsViewModel
 import com.wokant.luminostudy.features.student.schedule.presentation.StudentScheduleViewModel
 import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesViewModel
+import com.wokant.luminostudy.features.student.tasks.presentation.StudentTasksViewModel
 import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceViewModel
 import com.wokant.luminostudy.designsystem.components.ContextGlyph
 import com.wokant.luminostudy.designsystem.components.ContextIcon
@@ -86,6 +87,7 @@ fun RolePortalScreen(
     studentScheduleViewModel: StudentScheduleViewModel? = null,
     studentGradesViewModel: StudentGradesViewModel? = null,
     studentAttendanceViewModel: StudentAttendanceViewModel? = null,
+    studentTasksViewModel: StudentTasksViewModel? = null,
     connectivityRefreshRevision: Long = 0,
     validatedNetworkRevision: Long = 0,
     offlineVerificationRequired: Boolean = false,
@@ -313,6 +315,8 @@ fun RolePortalScreen(
                     scheduleViewModel = studentScheduleViewModel,
                     gradesViewModel = studentGradesViewModel,
                     attendanceViewModel = studentAttendanceViewModel,
+                    tasksViewModel = studentTasksViewModel,
+                    networkRevision = validatedNetworkRevision,
                     offlineVerificationRequired = offlineVerificationRequired,
                     onRetryConnection = onRetryConnection,
                     modifier = Modifier.weight(1f),

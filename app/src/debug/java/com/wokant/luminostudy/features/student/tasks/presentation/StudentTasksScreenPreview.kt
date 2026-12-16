@@ -1,0 +1,35 @@
+package com.wokant.luminostudy.features.student.tasks.presentation
+
+import android.content.res.Configuration
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.tooling.preview.Preview
+import com.wokant.luminostudy.features.student.tasks.domain.StudentTaskSummary
+import com.wokant.luminostudy.previewsupport.PreviewFrame
+import java.util.Locale
+
+@Composable
+private fun LocalizedStudentTasksPreview(language: String) {
+    val context = LocalContext.current
+    val configuration = remember(context, language) {
+        Configuration(context.resources.configuration).apply { setLocale(Locale.forLanguageTag(language)) }
+    }
+    val localized = remember(context, configuration) { context.createConfigurationContext(configuration) }
+    CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides configuration) {
+        PreviewFrame {
+            val english = language == "en"
+            StudentTasksScreen(StudentTasksUiState.Content(listOf(StudentTaskSummary("sample",
+                if (english) "Sample activity" else "Actividad de ejemplo", null,
+                if (english) "Mathematics" else "Matemáticas", "PENDING"))), emptyList(), null, {}, {})
+        }
+    }
+}
+
+@Preview(name = "Student tasks ES", locale = "es", showBackground = true)
+@Composable private fun SpanishPreview() = LocalizedStudentTasksPreview("es")
+
+@Preview(name = "Student tasks EN dark", locale = "en", uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Composable private fun EnglishDarkPreview() = LocalizedStudentTasksPreview("en")
