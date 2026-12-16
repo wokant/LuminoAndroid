@@ -302,4 +302,14 @@
     <string name="teacher_grade_conflict">La calificación cambió. Consulta el estado antes de editar.</string>
     <string name="teacher_grade_reload">Recargar calificación</string>
     <string name="teacher_grade_score">Calificación</string>
+    <string name="student_tasks_select_year">Seleccionar año académico</string>
+    <string name="student_tasks_empty">Sin tareas</string>
+    <string name="student_tasks_connection">Se requiere conexión para consultar tareas.</string>
+    <string name="student_tasks_error">No se pudieron cargar las tareas.</string>
+    <string name="student_tasks_retry">Reintentar</string>
+    <string name="student_tasks_pending">Pendiente</string>
+    <string name="student_tasks_overdue">Vencida</string>
+    <string name="student_tasks_submitted">Entregada</string>
+    <string name="student_tasks_graded">Calificada</string>
+    <string name="student_tasks_unknown">Estado de tarea desconocido</string>
 </resources>

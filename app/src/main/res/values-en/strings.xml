@@ -302,4 +302,14 @@
     <string name="teacher_grade_conflict">The grade changed. Check its status before editing.</string>
     <string name="teacher_grade_reload">Reload grade</string>
     <string name="teacher_grade_score">Grade</string>
+    <string name="student_tasks_select_year">Select academic year</string>
+    <string name="student_tasks_empty">No tasks</string>
+    <string name="student_tasks_connection">Connection required to view tasks.</string>
+    <string name="student_tasks_error">Could not load tasks.</string>
+    <string name="student_tasks_retry">Retry</string>
+    <string name="student_tasks_pending">Pending</string>
+    <string name="student_tasks_overdue">Overdue</string>
+    <string name="student_tasks_submitted">Submitted</string>
+    <string name="student_tasks_graded">Graded</string>
+    <string name="student_tasks_unknown">Unknown task status</string>
 </resources>

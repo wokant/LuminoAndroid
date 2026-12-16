@@ -1,0 +1,59 @@
+package com.wokant.luminostudy.features.student.tasks.data
+
+import com.wokant.luminostudy.features.student.tasks.domain.*
+import com.wokant.luminostudy.network.ApiBaseUrl
+import com.wokant.luminostudy.network.ApiFailure
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import retrofit2.Response
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import retrofit2.http.GET
+import retrofit2.http.Header
+import retrofit2.http.Query
+import java.util.UUID
+import javax.inject.Provider
+
+@Serializable data class StudentTaskYearDto(val id: String, val name: String, val isCurrent: Boolean)
+@Serializable data class StudentTaskSummaryDto(val id: String, val title: String, val dueAt: String? = null,
+    val subjectName: String, val status: String)
+
+interface StudentTasksApi {
+    @GET("student-portal/mobile/task-years")
+    suspend fun years(@Header("X-School-Id") schoolId: String): Response<List<StudentTaskYearDto>>
+    @GET("student-portal/mobile/tasks")
+    suspend fun list(@Header("X-School-Id") schoolId: String, @Query("academicYearId") yearId: String): Response<List<StudentTaskSummaryDto>>
+}
+
+class ConfiguredStudentTasksApi(private val baseUrl: String?, private val json: Json,
+    private val client: Provider<OkHttpClient>) : StudentTasksApi {
+    @Volatile private var delegate: StudentTasksApi? = null
+    private fun api(): StudentTasksApi = delegate ?: synchronized(this) {
+        delegate ?: Retrofit.Builder().baseUrl(ApiBaseUrl.requireConfigured(baseUrl)).client(client.get())
+            .addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build()
+            .create(StudentTasksApi::class.java).also { delegate = it }
+    }
+    override suspend fun years(schoolId: String) = api().years(schoolId)
+    override suspend fun list(schoolId: String, yearId: String) = api().list(schoolId, yearId)
+}
+
+class RemoteStudentTasksRepository(private val api: StudentTasksApi) : StudentTasksRepository {
+    private fun validId(id: String) = runCatching { UUID.fromString(id).toString().equals(id, true) }.getOrDefault(false)
+    private fun <T> Response<T>.bodyOrThrow(): T {
+        if (!isSuccessful) throw ApiFailure.Http(code(), null)
+        return body() ?: throw ApiFailure.InvalidResponse
+    }
+    override suspend fun years(schoolId: String): List<StudentTaskYear> {
+        if (schoolId.isBlank()) throw ApiFailure.InvalidResponse
+        return api.years(schoolId).bodyOrThrow()
+            .filter { validId(it.id) }.distinctBy { it.id }.map { StudentTaskYear(it.id, it.name, it.isCurrent) }
+    }
+    override suspend fun list(schoolId: String, yearId: String): List<StudentTaskSummary> {
+        if (schoolId.isBlank() || !validId(yearId)) throw ApiFailure.InvalidResponse
+        return api.list(schoolId, yearId).bodyOrThrow().map {
+            StudentTaskSummary(it.id, it.title, it.dueAt, it.subjectName, it.status)
+        }
+    }
+}

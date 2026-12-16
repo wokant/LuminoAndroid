@@ -35,6 +35,7 @@ import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardView
 import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectsViewModel
 import com.wokant.luminostudy.features.student.schedule.presentation.StudentScheduleViewModel
 import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesViewModel
+import com.wokant.luminostudy.features.student.tasks.presentation.StudentTasksViewModel
 import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceViewModel
 import com.wokant.luminostudy.auth.domain.model.MobileRole
 import com.wokant.luminostudy.features.teacher.attendance.presentation.TeacherAttendanceViewModel
@@ -68,6 +69,7 @@ fun LuminoStudyApp(
     studentScheduleViewModel: StudentScheduleViewModel? = null,
     studentGradesViewModel: StudentGradesViewModel? = null,
     studentAttendanceViewModel: StudentAttendanceViewModel? = null,
+    studentTasksViewModel: StudentTasksViewModel? = null,
     guardianContextViewModel: GuardianContextViewModel? = null,
     guardianDashboardViewModel: GuardianDashboardViewModel? = null,
     guardianSubjectsViewModel: GuardianSubjectsViewModel? = null,
@@ -137,6 +139,7 @@ fun LuminoStudyApp(
             studentScheduleViewModel?.clear()
             studentGradesViewModel?.clear()
             studentAttendanceViewModel?.clear()
+            studentTasksViewModel?.clear()
         } else {
             if (portal.context.role == MobileRole.GUARDIAN) {
                 guardianDashboardViewModel?.clear()
@@ -178,6 +181,7 @@ fun LuminoStudyApp(
                 studentScheduleViewModel?.clear()
                 studentGradesViewModel?.clear()
                 studentAttendanceViewModel?.clear()
+            studentTasksViewModel?.clear()
             }
         }
     }
@@ -267,6 +271,7 @@ fun LuminoStudyApp(
                     studentScheduleViewModel = studentScheduleViewModel,
                     studentGradesViewModel = studentGradesViewModel,
                     studentAttendanceViewModel = studentAttendanceViewModel,
+                    studentTasksViewModel = studentTasksViewModel,
                     connectivityRefreshRevision = portal.connectivityRefreshRevision,
                     validatedNetworkRevision = portal.validatedNetworkRevision,
                     offlineVerificationRequired = portal.offlineVerificationRequired,

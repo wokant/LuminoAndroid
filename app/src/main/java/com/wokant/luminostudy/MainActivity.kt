@@ -30,6 +30,7 @@ import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardView
 import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectsViewModel
 import com.wokant.luminostudy.features.student.schedule.presentation.StudentScheduleViewModel
 import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesViewModel
+import com.wokant.luminostudy.features.student.tasks.presentation.StudentTasksViewModel
 import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceViewModel
 import com.wokant.luminostudy.ui.theme.LuminoStudyTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -48,6 +49,7 @@ class MainActivity : ComponentActivity() {
     private val studentSubjectsViewModel: StudentSubjectsViewModel by viewModels()
     private val studentScheduleViewModel: StudentScheduleViewModel by viewModels()
     private val studentGradesViewModel: StudentGradesViewModel by viewModels()
+    private val studentTasksViewModel: StudentTasksViewModel by viewModels()
     private val studentAttendanceViewModel: StudentAttendanceViewModel by viewModels()
     private val guardianContextViewModel: GuardianContextViewModel by viewModels()
     private val guardianDashboardViewModel: GuardianDashboardViewModel by viewModels()
@@ -88,6 +90,7 @@ class MainActivity : ComponentActivity() {
                     studentScheduleViewModel,
                     studentGradesViewModel,
                     studentAttendanceViewModel,
+                    studentTasksViewModel,
                     guardianContextViewModel,
                     guardianDashboardViewModel,
                     guardianSubjectsViewModel,

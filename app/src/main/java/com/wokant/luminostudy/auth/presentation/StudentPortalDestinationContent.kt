@@ -39,6 +39,8 @@ import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubj
 import com.wokant.luminostudy.features.student.subjects.presentation.StudentSubjectsViewModel
 import com.wokant.luminostudy.features.student.schedule.presentation.StudentScheduleViewModel
 import com.wokant.luminostudy.features.student.grades.presentation.StudentGradesViewModel
+import com.wokant.luminostudy.features.student.tasks.presentation.StudentTasksViewModel
+import com.wokant.luminostudy.features.student.tasks.presentation.StudentTasksRoute
 import com.wokant.luminostudy.features.student.attendance.presentation.StudentAttendanceViewModel
 
 /** Renders feature content for a selected portal destination, keeping feature state wiring out of the shell. */
@@ -53,12 +55,17 @@ internal fun StudentPortalDestinationContent(
     scheduleViewModel: StudentScheduleViewModel?,
     gradesViewModel: StudentGradesViewModel?,
     attendanceViewModel: StudentAttendanceViewModel?,
+    tasksViewModel: StudentTasksViewModel?,
+    networkRevision: Long,
     offlineVerificationRequired: Boolean,
     onRetryConnection: () -> Unit,
     modifier: Modifier,
 ) {
     val studentViewModel = viewModel?.takeIf { context.role == MobileRole.STUDENT }
     when {
+        context.role == MobileRole.STUDENT && destination.title == MobilePortalNavigation.tasks.title && tasksViewModel != null -> {
+            StudentTasksRoute(tasksViewModel, context, user.id, networkRevision, !offlineVerificationRequired, onRetryConnection, modifier)
+        }
         studentViewModel != null && destination.title == MobilePortalNavigation.home.title -> {
             val state by studentViewModel.state.collectAsState()
             StudentDashboardScreen(

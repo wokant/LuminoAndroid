@@ -123,6 +123,17 @@ object NetworkModule {
 
     @Provides
     @Singleton
+    fun studentTasksApi(@Named("apiBaseUrl") baseUrl: String?, json: Json,
+        @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): com.wokant.luminostudy.features.student.tasks.data.StudentTasksApi =
+        com.wokant.luminostudy.features.student.tasks.data.ConfiguredStudentTasksApi(baseUrl, json, client)
+
+    @Provides
+    @Singleton
+    fun studentTasksRepository(api: com.wokant.luminostudy.features.student.tasks.data.StudentTasksApi): com.wokant.luminostudy.features.student.tasks.domain.StudentTasksRepository =
+        com.wokant.luminostudy.features.student.tasks.data.RemoteStudentTasksRepository(api)
+
+    @Provides
+    @Singleton
     fun teacherTasksApi(@Named("apiBaseUrl") baseUrl: String?, json: Json,
         @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): TeacherTasksApi =
         ConfiguredTeacherTasksApi(baseUrl, json, academicWriteClient(client))
