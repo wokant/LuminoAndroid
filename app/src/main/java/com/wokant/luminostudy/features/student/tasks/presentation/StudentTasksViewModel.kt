@@ -23,6 +23,13 @@ sealed interface StudentTasksUiState {
     data class Content(val tasks: List<StudentTaskSummary>) : StudentTasksUiState
 }
 
+sealed interface StudentTaskDetailState {
+    data object Loading : StudentTaskDetailState
+    data object ConnectionRequired : StudentTaskDetailState
+    data object Error : StudentTaskDetailState
+    data class Content(val task: StudentTaskDetail) : StudentTaskDetailState
+}
+
 data class StudentTasksScope(val userId: String, val schoolId: String, val networkRevision: Long)
 
 @HiltViewModel
@@ -36,6 +43,11 @@ class StudentTasksViewModel @Inject constructor(
     val years = mutableYears.asStateFlow()
     private val mutableYear = MutableStateFlow<String?>(null)
     val year = mutableYear.asStateFlow()
+    private val mutableDetail = MutableStateFlow<StudentTaskDetailState>(StudentTaskDetailState.Loading)
+    val detail = mutableDetail.asStateFlow()
+    private var detailJob: Job? = null
+    private var detailRevision = 0L
+    private var detailId: String? = null
     private var scope: StudentTasksScope? = null
     private var revision = 0L
     private var job: Job? = null
@@ -74,6 +86,7 @@ class StudentTasksViewModel @Inject constructor(
 
     fun select(yearId: String, expected: StudentTasksScope) {
         if (scope != expected || mutableYears.value.none { it.id == yearId } || connectivity.isKnownOffline()) return
+        clearDetail()
         revision++
         val token = revision
         job?.cancel()
@@ -88,7 +101,39 @@ class StudentTasksViewModel @Inject constructor(
         }
     }
 
+    fun visibleDetail(expected: StudentTasksScope, taskId: String): StudentTaskDetailState =
+        if (scope == expected && detailId == taskId) mutableDetail.value else StudentTaskDetailState.Loading
+
+    fun loadDetail(taskId: String, expected: StudentTasksScope, online: Boolean) {
+        clearDetail()
+        val year = mutableYear.value ?: return
+        val tasks = (mutableState.value as? StudentTasksUiState.Content)?.tasks ?: return
+        if (scope != expected || tasks.none { it.id == taskId }) return
+        detailId = taskId
+        if (!online || connectivity.isKnownOffline()) {
+            mutableDetail.value = StudentTaskDetailState.ConnectionRequired
+            return
+        }
+        val token = detailRevision
+        detailJob = viewModelScope.launch {
+            try {
+                val task = repository.detail(expected.schoolId, year, taskId)
+                if (token == detailRevision) mutableDetail.value = StudentTaskDetailState.Content(task)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { if (token == detailRevision) mutableDetail.value = StudentTaskDetailState.Error }
+        }
+    }
+
+    fun clearDetail() {
+        detailRevision++
+        detailJob?.cancel()
+        detailJob = null
+        detailId = null
+        mutableDetail.value = StudentTaskDetailState.Loading
+    }
+
     private fun disconnect() {
+        clearDetail()
         if (scope == null) return
         revision++
         job?.cancel()
@@ -97,6 +142,7 @@ class StudentTasksViewModel @Inject constructor(
         mutableState.value = StudentTasksUiState.ConnectionRequired
     }
     fun clear() {
+        clearDetail()
         revision++
         job?.cancel()
         job = null

@@ -33,3 +33,22 @@ private fun LocalizedStudentTasksPreview(language: String) {
 
 @Preview(name = "Student tasks EN dark", locale = "en", uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true)
 @Composable private fun EnglishDarkPreview() = LocalizedStudentTasksPreview("en")
+
+@Preview(name = "Student detail ES", locale = "es", showBackground = true)
+@Composable private fun SpanishDetailPreview() = PreviewFrame {
+    StudentTaskDetailScreen(StudentTaskDetailState.Content(com.wokant.luminostudy.features.student.tasks.domain.StudentTaskDetail(
+        "sample", "Actividad de ejemplo", "Instrucciones de ejemplo", null, "Matemáticas", "PENDING", false)), {}, {})
+}
+
+@Preview(name = "Student detail EN dark", locale = "en", uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Composable private fun EnglishDetailPreview() {
+    val context = LocalContext.current
+    val configuration = remember(context) { Configuration(context.resources.configuration).apply { setLocale(Locale.ENGLISH) } }
+    val localized = remember(context, configuration) { context.createConfigurationContext(configuration) }
+    CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides configuration) {
+        PreviewFrame {
+            StudentTaskDetailScreen(StudentTaskDetailState.Content(com.wokant.luminostudy.features.student.tasks.domain.StudentTaskDetail(
+                "sample", "Sample activity", "Sample instructions", null, "Mathematics", "PENDING", false)), {}, {})
+        }
+    }
+}

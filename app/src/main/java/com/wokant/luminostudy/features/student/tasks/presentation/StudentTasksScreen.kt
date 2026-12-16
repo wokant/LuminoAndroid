@@ -1,6 +1,9 @@
 package com.wokant.luminostudy.features.student.tasks.presentation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -22,10 +25,25 @@ import java.util.Locale
 fun StudentTasksRoute(model: StudentTasksViewModel, context: MobileContext, userId: String,
     networkRevision: Long, online: Boolean, onRetryConnection: () -> Unit, modifier: Modifier = Modifier) {
     val scope = StudentTasksScope(userId, context.schoolId, networkRevision)
+    var selectedTask by remember(scope, online) { mutableStateOf<String?>(null) }
+    val detail by model.detail.collectAsState()
+    LaunchedEffect(context, userId, networkRevision, online) { model.load(context, userId, online) }
+    val taskId = selectedTask
+    if (taskId != null) {
+        BackHandler { selectedTask = null }
+        LaunchedEffect(scope, taskId, online) { model.loadDetail(taskId, scope, online) }
+        DisposableEffect(scope, taskId) { onDispose { model.clearDetail() } }
+        StudentTaskDetailScreen(
+            state = if (!online) StudentTaskDetailState.ConnectionRequired else if (model.visibleDetail(scope, taskId) == detail) detail else StudentTaskDetailState.Loading,
+            onBack = { selectedTask = null },
+            onRetry = { if (online) model.loadDetail(taskId, scope, true) else onRetryConnection() },
+            modifier = modifier,
+        )
+        return
+    }
     val state by model.state.collectAsState()
     val years by model.years.collectAsState()
     val year by model.year.collectAsState()
-    LaunchedEffect(context, userId, networkRevision, online) { model.load(context, userId, online) }
     val current = model.isCurrent(scope)
     val visible = if (current) state else StudentTasksUiState.Loading
     val selected = if (current) year else null
@@ -33,12 +51,13 @@ fun StudentTasksRoute(model: StudentTasksViewModel, context: MobileContext, user
         if (online && current) years else emptyList(),
         if (online) selected else null,
         onYear = { model.select(it, scope) },
-        onRetry = { if (online) model.load(context, userId, true) else onRetryConnection() }, modifier = modifier)
+        onRetry = { if (online) model.load(context, userId, true) else onRetryConnection() }, modifier = modifier,
+        onTask = { selectedTask = it })
 }
 
 @Composable
 fun StudentTasksScreen(state: StudentTasksUiState, years: List<StudentTaskYear>, selectedYear: String?,
-    onYear: (String) -> Unit, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    onYear: (String) -> Unit, onRetry: () -> Unit, modifier: Modifier = Modifier, onTask: (String) -> Unit = {}) {
     Column(modifier.fillMaxSize()) {
         if (years.isNotEmpty()) {
             var expanded by remember(years) { mutableStateOf(false) }
@@ -61,7 +80,11 @@ fun StudentTasksScreen(state: StudentTasksUiState, years: List<StudentTaskYear>,
                 Button(onClick = onRetry) { Text(stringResource(R.string.student_tasks_retry)) }
             }
             is StudentTasksUiState.Content -> LazyColumn {
-                items(state.tasks, key = { it.id }) { StudentTaskRow(it) }
+                items(state.tasks, key = { it.id }) { task ->
+                    androidx.compose.material3.Card(onClick = { onTask(task.id) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                        StudentTaskRow(task)
+                    }
+                }
             }
         }
     }
@@ -80,12 +103,47 @@ fun StudentTaskRow(task: StudentTaskSummary) {
     val date = task.dueAt?.let { value -> runCatching {
         DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(locale).withZone(ZoneId.systemDefault()).format(Instant.parse(value))
     }.getOrNull() }
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(task.title, style = MaterialTheme.typography.titleMedium)
             Text(task.subjectName)
             Text(stringResource(status), style = MaterialTheme.typography.bodySmall)
             if (date != null) Text(date, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+fun StudentTaskDetailScreen(state: StudentTaskDetailState, onBack: () -> Unit, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TextButton(onClick = onBack) { Text(stringResource(R.string.student_task_detail_back)) }
+        when (state) {
+            StudentTaskDetailState.Loading -> CircularProgressIndicator()
+            StudentTaskDetailState.ConnectionRequired, StudentTaskDetailState.Error -> {
+                Text(stringResource(if (state == StudentTaskDetailState.ConnectionRequired) R.string.student_tasks_connection else R.string.student_tasks_error))
+                Button(onClick = onRetry) { Text(stringResource(R.string.student_tasks_retry)) }
+            }
+            is StudentTaskDetailState.Content -> {
+                val task = state.task
+                Text(task.title, style = MaterialTheme.typography.headlineSmall)
+                Text(task.subjectName)
+                Text(stringResource(studentTaskStatusResource(task.status)))
+                Text(stringResource(R.string.student_task_detail_due), style = MaterialTheme.typography.titleMedium)
+                val date = task.dueAt?.let { runCatching {
+                    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withLocale(Locale.getDefault())
+                        .withZone(ZoneId.systemDefault()).format(Instant.parse(it))
+                }.getOrNull() }
+                Text(date ?: stringResource(R.string.student_task_detail_no_due))
+                Text(stringResource(R.string.student_task_detail_instructions), style = MaterialTheme.typography.titleMedium)
+                Text(task.description?.takeIf { it.isNotBlank() } ?: stringResource(R.string.student_task_detail_no_instructions))
+                if (task.periodClosed) Text(stringResource(R.string.student_task_detail_period_closed))
+            }
         }
     }
+}
+
+private fun studentTaskStatusResource(status: String) = when (status) {
+    "PENDING" -> R.string.student_tasks_pending
+    "OVERDUE" -> R.string.student_tasks_overdue
+    "SUBMITTED" -> R.string.student_tasks_submitted
+    "GRADED" -> R.string.student_tasks_graded
+    else -> R.string.student_tasks_unknown
 }

@@ -13,6 +13,7 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.Query
+import retrofit2.http.Path
 import java.util.UUID
 import javax.inject.Provider
 
@@ -20,7 +21,13 @@ import javax.inject.Provider
 @Serializable data class StudentTaskSummaryDto(val id: String, val title: String, val dueAt: String? = null,
     val subjectName: String, val status: String)
 
+@Serializable data class StudentTaskDetailDto(val id: String, val title: String, val description: String? = null,
+    val dueAt: String? = null, val subjectName: String, val status: String, val periodClosed: Boolean)
+
 interface StudentTasksApi {
+    @GET("student-portal/mobile/task-details/{id}")
+    suspend fun detail(@Header("X-School-Id") schoolId: String, @Path("id") taskId: String,
+        @Query("academicYearId") yearId: String): Response<StudentTaskDetailDto>
     @GET("student-portal/mobile/task-years")
     suspend fun years(@Header("X-School-Id") schoolId: String): Response<List<StudentTaskYearDto>>
     @GET("student-portal/mobile/tasks")
@@ -35,6 +42,7 @@ class ConfiguredStudentTasksApi(private val baseUrl: String?, private val json: 
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build()
             .create(StudentTasksApi::class.java).also { delegate = it }
     }
+    override suspend fun detail(schoolId: String, yearId: String, taskId: String) = api().detail(schoolId, taskId, yearId)
     override suspend fun years(schoolId: String) = api().years(schoolId)
     override suspend fun list(schoolId: String, yearId: String) = api().list(schoolId, yearId)
 }
@@ -44,6 +52,12 @@ class RemoteStudentTasksRepository(private val api: StudentTasksApi) : StudentTa
     private fun <T> Response<T>.bodyOrThrow(): T {
         if (!isSuccessful) throw ApiFailure.Http(code(), null)
         return body() ?: throw ApiFailure.InvalidResponse
+    }
+    override suspend fun detail(schoolId: String, yearId: String, taskId: String): StudentTaskDetail {
+        if (schoolId.isBlank() || !validId(yearId) || !validId(taskId)) throw ApiFailure.InvalidResponse
+        val row = api.detail(schoolId, taskId, yearId).bodyOrThrow()
+        if (!row.id.equals(taskId, ignoreCase = true)) throw ApiFailure.InvalidResponse
+        return StudentTaskDetail(row.id, row.title, row.description, row.dueAt, row.subjectName, row.status, row.periodClosed)
     }
     override suspend fun years(schoolId: String): List<StudentTaskYear> {
         if (schoolId.isBlank()) throw ApiFailure.InvalidResponse
