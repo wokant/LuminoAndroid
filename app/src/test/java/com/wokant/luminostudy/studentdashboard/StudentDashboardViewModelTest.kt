@@ -27,6 +27,8 @@ import com.wokant.luminostudy.studentdashboard.presentation.StudentDashboardView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -171,6 +173,92 @@ class StudentDashboardViewModelTest {
         repository.firstResponse.complete(Result.success(listOf(accountASubject)))
         advanceUntilIdle()
         assertEquals(listOf(accountBSubject), (viewModel.subjectsState.value as StudentSubjectsUiState.Success).subjects)
+    }
+
+    @Test
+    fun dashboardIdentityChangeDiscardsLateResponseFromPreviousAccount() = runTest(dispatcher) {
+        val previousResponse = CompletableDeferred<Result<StudentDashboard>>()
+        val activeResponse = CompletableDeferred<Result<StudentDashboard>>()
+        val previousDashboard = dashboardWithEnrollment.copy(studentName = "Previous Synthetic Student")
+        val activeDashboard = dashboardWithEnrollment.copy(studentName = "Active Synthetic Student")
+        val repository = QueuedDashboardRepository(
+            { awaitIgnoringCancellation(previousResponse) },
+            { awaitIgnoringCancellation(activeResponse) },
+        )
+        val viewModel = StudentDashboardViewModel(LoadStudentDashboard(repository))
+        val student = MobileContext("school-synthetic", MobileRole.STUDENT)
+
+        viewModel.load(student, sessionUserId = "synthetic-user-a")
+        runCurrent()
+        assertEquals(1, repository.requestCount)
+
+        viewModel.load(student, sessionUserId = "synthetic-user-b")
+        runCurrent()
+        assertEquals(2, repository.requestCount)
+
+        activeResponse.complete(Result.success(activeDashboard))
+        advanceUntilIdle()
+        assertEquals(StudentDashboardUiState.Success(activeDashboard), viewModel.state.value)
+
+        previousResponse.complete(Result.success(previousDashboard))
+        advanceUntilIdle()
+        assertEquals("A late response from the previous identity must not replace the active dashboard",
+            StudentDashboardUiState.Success(activeDashboard), viewModel.state.value)
+    }
+
+    @Test
+    fun dashboardInstitutionChangeDiscardsLateResponseFromPreviousSchool() = runTest(dispatcher) {
+        val previousResponse = CompletableDeferred<Result<StudentDashboard>>()
+        val activeResponse = CompletableDeferred<Result<StudentDashboard>>()
+        val previousDashboard = dashboardWithEnrollment.copy(studentName = "Previous School Synthetic Student")
+        val activeDashboard = dashboardWithEnrollment.copy(studentName = "Active School Synthetic Student")
+        val repository = QueuedDashboardRepository(
+            { awaitIgnoringCancellation(previousResponse) },
+            { awaitIgnoringCancellation(activeResponse) },
+        )
+        val viewModel = StudentDashboardViewModel(LoadStudentDashboard(repository))
+
+        viewModel.load(MobileContext("school-a-synthetic", MobileRole.STUDENT), sessionUserId = "synthetic-user")
+        runCurrent()
+        assertEquals(1, repository.requestCount)
+
+        viewModel.load(MobileContext("school-b-synthetic", MobileRole.STUDENT), sessionUserId = "synthetic-user")
+        runCurrent()
+        assertEquals(2, repository.requestCount)
+
+        activeResponse.complete(Result.success(activeDashboard))
+        advanceUntilIdle()
+        assertEquals(StudentDashboardUiState.Success(activeDashboard), viewModel.state.value)
+
+        previousResponse.complete(Result.success(previousDashboard))
+        advanceUntilIdle()
+        assertEquals("A late response from the previous institution must not replace the active dashboard",
+            StudentDashboardUiState.Success(activeDashboard), viewModel.state.value)
+    }
+
+    @Test
+    fun networkLossCancelsDashboardLoadAndDiscardsLateOnlineResponse() = runTest(dispatcher) {
+        val response = CompletableDeferred<Result<StudentDashboard>>()
+        val repository = QueuedDashboardRepository({ awaitIgnoringCancellation(response) })
+        val connectivity = ConnectivityRestorationEvents().apply {
+            initialize(currentNetworkKey = 1, isValidated = true)
+        }
+        val viewModel = StudentDashboardViewModel(LoadStudentDashboard(repository), connectivity)
+        val student = MobileContext("school-synthetic", MobileRole.STUDENT)
+
+        viewModel.load(student, sessionUserId = "synthetic-user")
+        runCurrent()
+        assertEquals(1, repository.requestCount)
+        assertEquals(StudentDashboardUiState.Loading, viewModel.state.value)
+
+        connectivity.onLost(networkKey = 1)
+        advanceUntilIdle()
+        assertEquals(StudentDashboardUiState.NetworkUnavailable, viewModel.state.value)
+
+        response.complete(Result.success(dashboardWithEnrollment))
+        advanceUntilIdle()
+        assertEquals("An online response arriving after network loss must not be published",
+            StudentDashboardUiState.NetworkUnavailable, viewModel.state.value)
     }
 
     @Test
@@ -398,6 +486,9 @@ class StudentDashboardViewModelTest {
     private class FakeRepository(private val dashboard: StudentDashboard) : StudentDashboardRepository {
         override suspend fun load(context: StudentDashboardContext): Result<StudentDashboard> = Result.success(dashboard)
     }
+
+    private suspend fun <T> awaitIgnoringCancellation(response: CompletableDeferred<T>): T =
+        withContext(NonCancellable) { response.await() }
 
     private class QueuedDashboardRepository(
         vararg responses: suspend () -> Result<StudentDashboard>
