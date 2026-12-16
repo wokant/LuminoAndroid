@@ -23,9 +23,9 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 interface GuardianAcademicApi {
-    @GET("guardian-portal/mobile/children/{studentId}/tasks")
+    @GET("guardian-portal/mobile/children/{studentId}/task-details")
     suspend fun tasks(@Header("X-School-Id") schoolId: String, @Path("studentId") studentId: String,
-        @Query("academicYearId") academicYearId: String): Response<GuardianContentDto<GuardianTaskDto>>
+        @Query("academicYearId") academicYearId: String): Response<List<GuardianTaskDto>>
     @GET("guardian-portal/mobile/children/{studentId}/news")
     suspend fun news(@Header("X-School-Id") schoolId: String, @Path("studentId") studentId: String,
         @Query("academicYearId") academicYearId: String): Response<GuardianContentDto<GuardianNewsDto>>
@@ -222,6 +222,6 @@ class RemoteGuardianScheduleRepository(private val api: GuardianAcademicApi) : G
     val grades: List<GuardianGradeSummaryDto>, val attendance: List<GuardianAttendanceSummaryDto>, val tasks: GuardianTaskProgressDto)
 
 @Serializable data class GuardianContentDto<T>(val studentId: String, val academicYearId: String, val items: List<T>)
-@Serializable data class GuardianTaskDto(val id: String, val title: String, val dueAt: String? = null, val subjectName: String, val studentStatus: String)
+@Serializable data class GuardianTaskDto(val id: String, val title: String, val dueAt: String? = null, val subjectName: String, val status: String)
 @Serializable data class GuardianNewsDto(val id: String, val title: String, val content: String, val publishedAt: String? = null)
 @Serializable data class GuardianEventDto(val id: String, val title: String, val description: String? = null, val startsAt: String, val endsAt: String, val location: String? = null)
