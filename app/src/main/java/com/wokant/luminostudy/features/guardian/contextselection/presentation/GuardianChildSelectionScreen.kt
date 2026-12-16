@@ -103,7 +103,9 @@ fun GuardianChildSelectionScreen(
                 GuardianAcademicDestination.PROGRESS -> progressViewModel
                 else -> null
             }
+            val dashboardSnapshot by dashboardViewModel.state.collectAsState()
             val visibleDashboardState = dashboardViewModel.stateFor(activeUserId, activeSchoolId, child.studentId)
+                .takeIf { it == dashboardSnapshot } ?: GuardianDashboardUiState.Hidden
             LaunchedEffect(activeUserId, activeSchoolId, child.studentId) {
                 dashboardViewModel.load(activeUserId, activeSchoolId, child.studentId)
             }

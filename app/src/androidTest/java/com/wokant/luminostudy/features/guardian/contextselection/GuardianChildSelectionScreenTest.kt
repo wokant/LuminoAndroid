@@ -17,7 +17,16 @@ import com.wokant.luminostudy.features.guardian.contextselection.domain.Guardian
 import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianChildSelectionScreen
 import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianContextUiState
 import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianContextViewModel
+import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardAcademicYear
+import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardClassroom
+import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardEnrollment
+import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardRepository
+import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardStudent
+import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianMobileDashboard
+import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardUiState
+import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardViewModel
 import com.wokant.luminostudy.network.ApiFailure
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -26,6 +35,60 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class GuardianChildSelectionScreenTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun dashboardObservesSuspendedResponseForSelectedChild() {
+        val response = CompletableDeferred<GuardianMobileDashboard>()
+        val child = GuardianChild("child-a", "Synthetic", "Child")
+        val context = GuardianMobileContext("school-a", "Synthetic School", listOf(child))
+        val selection = GuardianContextViewModel(object : GuardianContextRepository {
+            override suspend fun load(schoolId: String) = context
+        })
+        val dashboard = GuardianDashboardViewModel(object : GuardianDashboardRepository {
+            override suspend fun load(schoolId: String, studentId: String) = response.await()
+        })
+        selection.load("guardian-a", "school-a")
+        compose.setContent {
+            GuardianChildSelectionScreen(
+                viewModel = selection,
+                dashboardViewModel = dashboard,
+                activeUserId = "guardian-a",
+                activeSchoolId = "school-a",
+                onChangeInstitution = {},
+                onChangeRole = {},
+                onLogout = {},
+                onRetry = {},
+            )
+        }
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(androidx.compose.ui.test.hasTestTag("guardian-child-child-a")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("guardian-child-child-a").performClick()
+        compose.onNodeWithTag("guardianDashboardLoading").assertExists()
+        compose.runOnIdle {
+            response.complete(GuardianMobileDashboard(
+                GuardianDashboardStudent("child-a", "Synthetic", "Child"),
+                GuardianDashboardEnrollment(
+                    GuardianDashboardAcademicYear("year-a", "Synthetic Year", true),
+                    GuardianDashboardClassroom("Synthetic Class", "8"),
+                ),
+                emptyList(),
+            ))
+        }
+        val appContext = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val academicContext = appContext.getString(R.string.guardian_dashboard_academic_context)
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(androidx.compose.ui.test.hasText(academicContext)).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(academicContext).assertExists()
+        compose.runOnIdle {
+            assertEquals(GuardianDashboardUiState.Hidden, dashboard.stateFor("guardian-b", "school-a", "child-a"))
+            assertEquals(GuardianDashboardUiState.Hidden, dashboard.stateFor("guardian-a", "school-b", "child-a"))
+            assertEquals(GuardianDashboardUiState.Hidden, dashboard.stateFor("guardian-a", "school-a", "child-b"))
+            selection.clear()
+            dashboard.clear()
+        }
+    }
 
     @Test
     fun displaysOnlyReturnedChildrenAndKeepsSelectedChildInCompositionState() {
