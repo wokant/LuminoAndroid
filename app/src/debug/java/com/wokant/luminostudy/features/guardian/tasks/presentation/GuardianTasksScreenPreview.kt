@@ -9,7 +9,12 @@ import com.wokant.luminostudy.previewsupport.PreviewFrame
 @Preview(name = "Tasks · ES", locale = "es", showBackground = true)
 @Preview(name = "Tasks · EN · dark", locale = "en", uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES, showBackground = true)
 @Composable private fun ContentPreview() = PreviewFrame {
-    GuardianContentScreen(GuardianContentFeature.TASKS, GuardianContentUiState.Content(GuardianContentData.Tasks("child", "year", listOf(GuardianTask("task", "Actividad de ejemplo", null, "Matemáticas", "PENDING")))), {}, {})
+    GuardianContentScreen(GuardianContentFeature.TASKS, GuardianContentUiState.Content(GuardianContentData.Tasks("child", "year", listOf(
+        GuardianTask("task", "Actividad de ejemplo", "2026-12-14T12:00:00Z", "Matemáticas", "PENDING"),
+        GuardianTask("overdue", "Ejercicio de ejemplo", "2026-12-10T12:00:00Z", "Matemáticas", "OVERDUE"),
+        GuardianTask("submitted", "Lectura de ejemplo", null, "Lengua", "SUBMITTED"),
+        GuardianTask("graded", "Proyecto de ejemplo", null, "Ciencias", "GRADED")
+    ))), {}, {})
 }
 @Preview(name = "Loading", showBackground = true)
 @Composable private fun LoadingPreview() = PreviewFrame {
