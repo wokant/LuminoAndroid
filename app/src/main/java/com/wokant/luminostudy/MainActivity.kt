@@ -1,5 +1,6 @@
 package com.wokant.luminostudy
 
+import com.wokant.luminostudy.features.teacher.tasks.presentation.TeacherTasksViewModel
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -36,6 +37,7 @@ import dagger.hilt.android.AndroidEntryPoint
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val teacherAttendanceViewModel: TeacherAttendanceViewModel by viewModels()
+    private val teacherTasksViewModel: TeacherTasksViewModel by viewModels()
     private val teacherGradesViewModel: TeacherGradesViewModel by viewModels()
     private val teacherAcademicViewModel: TeacherAcademicViewModel by viewModels()
     private val teacherDashboardViewModel: TeacherDashboardViewModel by viewModels()
@@ -101,6 +103,7 @@ class MainActivity : ComponentActivity() {
                     teacherContextViewModel,
                     teacherDashboardViewModel,
                     teacherAcademicViewModel,
+                    teacherTasksViewModel,
                     teacherGradesViewModel,
                     teacherAttendanceViewModel,
                 )
