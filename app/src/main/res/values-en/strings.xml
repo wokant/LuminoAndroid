@@ -252,7 +252,7 @@
     <string name="teacher_grade_uncertain">The result could not be confirmed. Check the current grade before recording another.</string>
     <string name="teacher_check_status">Check status</string>
     <string name="teacher_no_grades">No grades available</string>
-    <string name="teacher_grade_score">Grade</string>
+    <string name="teacher_task_grade_score">Score</string>
     <string name="teacher_grade_comment">Comment</string>
     <string name="teacher_grade_reason">Reason for change</string>
     <string name="teacher_save_grade">Save</string>
@@ -296,4 +296,10 @@
     <string name="teacher_submission_late">Late</string>
     <string name="teacher_submission_unknown">Unknown submission status</string>
     <string name="teacher_submission_reviewed">Reviewed</string>
+    <string name="teacher_grade_submission">Grade submission</string>
+    <string name="teacher_grade_feedback">Feedback</string>
+    <string name="teacher_grade_confirmed">Grade confirmed</string>
+    <string name="teacher_grade_conflict">The grade changed. Check its status before editing.</string>
+    <string name="teacher_grade_reload">Reload grade</string>
+    <string name="teacher_grade_score">Grade</string>
 </resources>

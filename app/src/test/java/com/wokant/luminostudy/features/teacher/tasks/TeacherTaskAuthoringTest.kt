@@ -35,7 +35,8 @@ class TeacherTaskAuthoringTest {
         var writes = 0
         var reads = 0
         private var created: TeacherTask? = null
-        override suspend fun submissions(schoolId: String, assignmentId: String, taskId: String): List<com.wokant.luminostudy.features.teacher.tasks.domain.TeacherTaskSubmission> = error("Unexpected")
+        override suspend fun grade(schoolId: String, taskId: String, input: TeacherTaskGradeWrite): TeacherTaskGradeReceipt = error("Unexpected")
+            override suspend fun submissions(schoolId: String, assignmentId: String, taskId: String): List<com.wokant.luminostudy.features.teacher.tasks.domain.TeacherTaskSubmission> = error("Unexpected")
             override suspend fun options(schoolId: String, assignmentId: String) =
             TeacherTaskOptions(listOf(TeacherTaskOptions.Period("period", "Period", false)),
                 listOf(TeacherTaskOptions.Scale("scale", "Scale", "0", "5")))

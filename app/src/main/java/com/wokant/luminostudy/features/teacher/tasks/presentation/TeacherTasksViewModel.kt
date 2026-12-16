@@ -23,6 +23,7 @@ sealed interface TeacherTasksState {
 
 @HiltViewModel
 class TeacherTasksViewModel @Inject constructor(private val repository: TeacherTasksRepository) : ViewModel() {
+    val grading = TeacherTaskGradeModel(repository) { block -> viewModelScope.launch { block() } }
     val submissions = TeacherTaskSubmissionsModel(repository) { block -> viewModelScope.launch { block() } }
     val authoring = TeacherTaskAuthoringModel(repository) { block -> viewModelScope.launch { block() } }
     private val mutableState = MutableStateFlow<TeacherTasksState>(TeacherTasksState.Loading)
@@ -50,6 +51,7 @@ class TeacherTasksViewModel @Inject constructor(private val repository: TeacherT
     }
 
     fun clear() {
+        grading.clear()
         submissions.clear()
         authoring.clear()
         generation++

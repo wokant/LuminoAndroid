@@ -38,7 +38,14 @@ import java.util.UUID
 @Serializable data class TaskSubmissionDto(val id: String, val enrollmentId: String, val studentName: String,
     val content: String? = null, val submittedAt: String, val status: String, val grade: SubmissionGradeDto? = null)
 
+@Serializable data class TaskGradeWriteDto(val enrollmentId: String, val submissionId: String,
+    val expectedGradeUpdatedAt: String?, val score: String, val feedback: String?)
+@Serializable data class TaskGradeReceiptDto(val id: String, val score: String, val feedback: String? = null, val updatedAt: String)
+
 interface TeacherTasksApi {
+    @POST("teacher-portal/mobile/tasks/{id}/grades")
+    suspend fun grade(@Header("X-School-Id") schoolId: String, @Path("id") taskId: String,
+                      @Body input: TaskGradeWriteDto): Response<TaskGradeReceiptDto>
     @GET("teacher-portal/mobile/tasks/{id}/submissions")
     suspend fun submissions(@Header("X-School-Id") schoolId: String, @Path("id") taskId: String): Response<List<TaskSubmissionDto>>
     @GET("teacher-portal/mobile/tasks/context")
@@ -60,6 +67,7 @@ class ConfiguredTeacherTasksApi(private val baseUrl: String?, private val json: 
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build()
             .create(TeacherTasksApi::class.java).also { delegate = it }
     }
+    override suspend fun grade(schoolId: String, taskId: String, input: TaskGradeWriteDto) = api().grade(schoolId, taskId, input)
     override suspend fun submissions(schoolId: String, taskId: String) = api().submissions(schoolId, taskId)
     override suspend fun options(schoolId: String, assignmentId: String) = api().options(schoolId, assignmentId)
     override suspend fun create(schoolId: String, input: TaskCreateDto) = api().create(schoolId, input)
@@ -76,7 +84,15 @@ class RemoteTeacherTasksRepository(private val api: TeacherTasksApi) : TeacherTa
     }
     private fun TeacherTaskDto.domain() = TeacherTask(id, title, description, dueAt, maxScore, status, updatedAt,
         academicPeriod.name, teachingAssignment.subject.name, teachingAssignment.classroom.name, _count.submissions,
-        academicPeriod.id, gradingScale.id, academicPeriod.isClosed, teachingAssignment.id)
+        academicPeriod.id, gradingScale.id, academicPeriod.isClosed, teachingAssignment.id, gradingScale.minimum, gradingScale.maximum)
+    override suspend fun grade(schoolId: String, taskId: String, input: TeacherTaskGradeWrite): TeacherTaskGradeReceipt {
+        if (schoolId.isBlank() || !validId(taskId) || !validId(input.enrollmentId) || !validId(input.submissionId))
+            throw ApiFailure.InvalidResponse
+        // The API requires an explicit null when no grade was observed.
+        val receipt = api.grade(schoolId, taskId, TaskGradeWriteDto(input.enrollmentId, input.submissionId,
+            input.expectedGradeUpdatedAt, input.score, input.feedback)).bodyOrThrow()
+        return TeacherTaskGradeReceipt(receipt.id, receipt.score, receipt.feedback, receipt.updatedAt)
+    }
     override suspend fun submissions(schoolId: String, assignmentId: String, taskId: String): List<TeacherTaskSubmission> {
         // Verify the selected assignment before requesting student content.
         detail(schoolId, assignmentId, taskId)
