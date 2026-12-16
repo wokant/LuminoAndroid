@@ -1,5 +1,6 @@
 package com.wokant.luminostudy.features.teacher.tasks.data
 
+import com.wokant.luminostudy.features.teacher.tasks.domain.*
 import com.wokant.luminostudy.features.teacher.tasks.domain.TeacherTask
 import com.wokant.luminostudy.features.teacher.tasks.domain.TeacherTasksRepository
 import com.wokant.luminostudy.network.ApiBaseUrl
@@ -27,7 +28,19 @@ import java.util.UUID
     val teachingAssignment: TaskAssignmentDto, val _count: TaskCountDto,
 )
 
+@Serializable data class TaskOptionsDto(val periods: List<TaskPeriodDto>, val scales: List<TaskScaleDto>)
+@Serializable data class TaskCreateDto(val requestId: String, val teachingAssignmentId: String, val academicPeriodId: String,
+    val gradingScaleId: String, val title: String, val description: String?, val dueAt: String?, val maxScore: String)
+@Serializable data class TaskUpdateDto(val expectedUpdatedAt: String, val title: String, val description: String,
+    val dueAt: String?, val maxScore: String, val status: String?)
+
 interface TeacherTasksApi {
+    @GET("teacher-portal/mobile/tasks/context")
+    suspend fun options(@Header("X-School-Id") schoolId: String, @Query("teachingAssignmentId") assignmentId: String): Response<TaskOptionsDto>
+    @POST("teacher-portal/mobile/tasks")
+    suspend fun create(@Header("X-School-Id") schoolId: String, @Body input: TaskCreateDto): Response<TeacherTaskDto>
+    @PATCH("teacher-portal/mobile/tasks/{id}")
+    suspend fun update(@Header("X-School-Id") schoolId: String, @Path("id") taskId: String, @Body input: TaskUpdateDto): Response<TeacherTaskDto>
     @GET("teacher-portal/mobile/tasks")
     suspend fun list(@Header("X-School-Id") schoolId: String, @Query("teachingAssignmentId") assignmentId: String): Response<List<TeacherTaskDto>>
     @GET("teacher-portal/mobile/tasks/{id}")
@@ -41,6 +54,9 @@ class ConfiguredTeacherTasksApi(private val baseUrl: String?, private val json: 
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build()
             .create(TeacherTasksApi::class.java).also { delegate = it }
     }
+    override suspend fun options(schoolId: String, assignmentId: String) = api().options(schoolId, assignmentId)
+    override suspend fun create(schoolId: String, input: TaskCreateDto) = api().create(schoolId, input)
+    override suspend fun update(schoolId: String, taskId: String, input: TaskUpdateDto) = api().update(schoolId, taskId, input)
     override suspend fun list(schoolId: String, assignmentId: String) = api().list(schoolId, assignmentId)
     override suspend fun detail(schoolId: String, taskId: String) = api().detail(schoolId, taskId)
 }
@@ -52,7 +68,28 @@ class RemoteTeacherTasksRepository(private val api: TeacherTasksApi) : TeacherTa
         return body() ?: throw ApiFailure.InvalidResponse
     }
     private fun TeacherTaskDto.domain() = TeacherTask(id, title, description, dueAt, maxScore, status, updatedAt,
-        academicPeriod.name, teachingAssignment.subject.name, teachingAssignment.classroom.name, _count.submissions)
+        academicPeriod.name, teachingAssignment.subject.name, teachingAssignment.classroom.name, _count.submissions,
+        academicPeriod.id, gradingScale.id, academicPeriod.isClosed, teachingAssignment.id)
+    override suspend fun options(schoolId: String, assignmentId: String): TeacherTaskOptions {
+        if (schoolId.isBlank() || !validId(assignmentId)) throw ApiFailure.InvalidResponse
+        val dto = api.options(schoolId, assignmentId).bodyOrThrow()
+        return TeacherTaskOptions(dto.periods.map { TeacherTaskOptions.Period(it.id, it.name, it.isClosed) },
+            dto.scales.map { TeacherTaskOptions.Scale(it.id, it.name, it.minimum, it.maximum) })
+    }
+    override suspend fun create(schoolId: String, input: TeacherTaskCreate): TeacherTask {
+        if (schoolId.isBlank() || !validId(input.requestId) || !validId(input.teachingAssignmentId)) throw ApiFailure.InvalidResponse
+        val row = api.create(schoolId, TaskCreateDto(input.requestId, input.teachingAssignmentId, input.academicPeriodId,
+            input.gradingScaleId, input.title, input.description, input.dueAt, input.maxScore)).bodyOrThrow()
+        if (row.id != input.requestId || row.teachingAssignment.id != input.teachingAssignmentId) throw ApiFailure.InvalidResponse
+        return row.domain()
+    }
+    override suspend fun update(schoolId: String, taskId: String, input: TeacherTaskUpdate): TeacherTask {
+        if (schoolId.isBlank() || !validId(taskId)) throw ApiFailure.InvalidResponse
+        val row = api.update(schoolId, taskId, TaskUpdateDto(input.expectedUpdatedAt, input.title, input.description,
+            input.dueAt, input.maxScore, input.status)).bodyOrThrow()
+        if (row.id != taskId) throw ApiFailure.InvalidResponse
+        return row.domain()
+    }
     override suspend fun list(schoolId: String, assignmentId: String): List<TeacherTask> {
         if (schoolId.isBlank() || !validId(assignmentId)) throw ApiFailure.InvalidResponse
         val rows = api.list(schoolId, assignmentId).bodyOrThrow()

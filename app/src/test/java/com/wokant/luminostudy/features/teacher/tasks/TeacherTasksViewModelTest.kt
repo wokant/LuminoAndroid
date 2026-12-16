@@ -1,6 +1,6 @@
 package com.wokant.luminostudy.features.teacher.tasks
 
-import com.wokant.luminostudy.features.teacher.tasks.domain.TeacherTask
+import com.wokant.luminostudy.features.teacher.tasks.domain.*
 import com.wokant.luminostudy.features.teacher.tasks.domain.TeacherTasksRepository
 import com.wokant.luminostudy.features.teacher.tasks.presentation.*
 import kotlinx.coroutines.*
@@ -28,6 +28,9 @@ class TeacherTasksViewModelTest {
     @Test fun lateResponseCannotReplaceNewContext() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val repository = object : TeacherTasksRepository {
+            override suspend fun options(schoolId: String, assignmentId: String): TeacherTaskOptions = error("Unexpected options")
+            override suspend fun create(schoolId: String, input: TeacherTaskCreate): TeacherTask = error("Unexpected create")
+            override suspend fun update(schoolId: String, taskId: String, input: TeacherTaskUpdate): TeacherTask = error("Unexpected update")
             override suspend fun list(schoolId: String, assignmentId: String): List<TeacherTask> {
                 if (assignmentId == "old") withContext(NonCancellable) { gate.await() }
                 return emptyList()
