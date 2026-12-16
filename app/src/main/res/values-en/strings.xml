@@ -285,4 +285,15 @@
     <string name="teacher_task_publish">Publish task</string>
     <string name="teacher_task_invalid">Check the fields and selected options.</string>
     <string name="teacher_task_save">Save</string>
+    <string name="teacher_submissions_view">View submissions</string>
+    <string name="teacher_submissions_error">Could not load submissions.</string>
+    <string name="teacher_submissions_empty">No submissions</string>
+    <string name="teacher_submission_content">Submitted response</string>
+    <string name="teacher_submission_result">Result</string>
+    <string name="teacher_submission_score">Score: %1$s</string>
+    <string name="teacher_submission_submitted">Submitted</string>
+    <string name="teacher_submission_graded">Graded</string>
+    <string name="teacher_submission_late">Late</string>
+    <string name="teacher_submission_unknown">Unknown submission status</string>
+    <string name="teacher_submission_reviewed">Reviewed</string>
 </resources>
