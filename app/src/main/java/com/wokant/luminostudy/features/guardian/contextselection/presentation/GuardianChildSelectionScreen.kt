@@ -148,9 +148,9 @@ fun GuardianChildSelectionScreen(
                 }
                 progressModel != null && academicYearId != null -> {
                     val feature = progressModel.feature
-                    val gradeSnapshot = if (feature == GuardianProgressFeature.GRADES) progressModel.state.collectAsState().value else null
+                    val snapshot by progressModel.state.collectAsState()
                     val scopedState = progressModel.stateFor(activeUserId, activeSchoolId, child.studentId, academicYearId, periodId)
-                    val visibleState = if (gradeSnapshot == null || scopedState == gradeSnapshot) scopedState else GuardianProgressUiState.Hidden
+                    val visibleState = if (scopedState == snapshot) scopedState else GuardianProgressUiState.Hidden
                     GuardianProgressScreen(
                         feature = feature,
                         state = visibleState,
