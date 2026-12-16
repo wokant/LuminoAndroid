@@ -50,6 +50,7 @@ import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianGr
 import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianAttendanceViewModel
 import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianProgressOverviewViewModel
 import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianProgressViewModel
+import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianProgressUiState
 import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianProgressScreen
 import com.wokant.luminostudy.features.guardian.progress.domain.GuardianProgressFeature
 import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianScheduleViewModel
@@ -147,9 +148,12 @@ fun GuardianChildSelectionScreen(
                 }
                 progressModel != null && academicYearId != null -> {
                     val feature = progressModel.feature
+                    val gradeSnapshot = if (feature == GuardianProgressFeature.GRADES) progressModel.state.collectAsState().value else null
+                    val scopedState = progressModel.stateFor(activeUserId, activeSchoolId, child.studentId, academicYearId, periodId)
+                    val visibleState = if (gradeSnapshot == null || scopedState == gradeSnapshot) scopedState else GuardianProgressUiState.Hidden
                     GuardianProgressScreen(
                         feature = feature,
-                        state = progressModel.stateFor(activeUserId, activeSchoolId, child.studentId, academicYearId, periodId),
+                        state = visibleState,
                         onBack = { progressModel.clear(); academicDestination = GuardianAcademicDestination.DASHBOARD },
                         onRetry = { progressModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId, periodId) },
                         onPeriod = { periodId = it },
