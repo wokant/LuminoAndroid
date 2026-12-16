@@ -324,4 +324,12 @@
     <string name="student_submit_rejected">The submission could not be saved.</string>
     <string name="student_submit_uncertain">The submission could not be confirmed. Do not send it again.</string>
     <string name="student_submit_check">Check submission status</string>
+    <string name="student_result_title">Submission and results</string>
+    <string name="student_result_error">Results could not be loaded.</string>
+    <string name="student_result_empty">No submission recorded.</string>
+    <string name="student_result_answer">Submitted response</string>
+    <string name="student_result_grade">Grade</string>
+    <string name="student_result_feedback">Feedback</string>
+    <string name="student_result_no_feedback">No feedback</string>
+    <string name="student_result_no_text">No text response available</string>
 </resources>

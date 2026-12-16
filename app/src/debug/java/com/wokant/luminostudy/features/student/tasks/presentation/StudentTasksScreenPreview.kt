@@ -52,3 +52,30 @@ private fun LocalizedStudentTasksPreview(language: String) {
         }
     }
 }
+
+@Preview(name = "Student results ES", locale = "es", showBackground = true)
+@Composable private fun SpanishResultsPreview() = PreviewFrame {
+    StudentTaskDetailScreen(StudentTaskDetailState.Content(com.wokant.luminostudy.features.student.tasks.domain.StudentTaskDetail(
+        "sample", "Actividad de ejemplo", "Instrucciones de ejemplo", null, "Matemáticas", "GRADED", false)), {}, {},
+        result = StudentTaskResultState.Content(com.wokant.luminostudy.features.student.tasks.domain.StudentTaskResult(
+            "sample", "GRADED", com.wokant.luminostudy.features.student.tasks.domain.StudentTaskResult.Submission(
+                "Respuesta de ejemplo", "2026-01-01T12:00:00Z",
+                com.wokant.luminostudy.features.student.tasks.domain.StudentTaskResult.Grade("4.0", "Retroalimentación de ejemplo")))))
+}
+
+@Preview(name = "Student results EN dark", locale = "en", uiMode = Configuration.UI_MODE_NIGHT_YES, showBackground = true)
+@Composable private fun EnglishResultsPreview() {
+    val context = LocalContext.current
+    val configuration = remember(context) { Configuration(context.resources.configuration).apply { setLocale(Locale.ENGLISH) } }
+    val localized = remember(context, configuration) { context.createConfigurationContext(configuration) }
+    CompositionLocalProvider(LocalContext provides localized, LocalConfiguration provides configuration) {
+        PreviewFrame {
+            StudentTaskDetailScreen(StudentTaskDetailState.Content(com.wokant.luminostudy.features.student.tasks.domain.StudentTaskDetail(
+                "sample", "Sample activity", "Sample instructions", null, "Mathematics", "GRADED", false)), {}, {},
+                result = StudentTaskResultState.Content(com.wokant.luminostudy.features.student.tasks.domain.StudentTaskResult(
+                    "sample", "GRADED", com.wokant.luminostudy.features.student.tasks.domain.StudentTaskResult.Submission(
+                        "Sample answer", "2026-01-01T12:00:00Z",
+                        com.wokant.luminostudy.features.student.tasks.domain.StudentTaskResult.Grade("4.0", "Sample feedback")))))
+        }
+    }
+}

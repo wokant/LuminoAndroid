@@ -28,6 +28,7 @@ fun StudentTasksRoute(model: StudentTasksViewModel, context: MobileContext, user
     var selectedTask by remember(scope, online) { mutableStateOf<String?>(null) }
     val detail by model.detail.collectAsState()
     val submission by model.submission.collectAsState()
+    val observedResult by model.result.collectAsState()
     LaunchedEffect(context, userId, networkRevision, online) { model.load(context, userId, online) }
     val taskId = selectedTask
     if (taskId != null) {
@@ -36,6 +37,8 @@ fun StudentTasksRoute(model: StudentTasksViewModel, context: MobileContext, user
         DisposableEffect(scope, taskId) { onDispose { model.clearDetail() } }
         StudentTaskDetailScreen(
             state = if (!online) StudentTaskDetailState.ConnectionRequired else if (model.visibleDetail(scope, taskId) == detail) detail else StudentTaskDetailState.Loading,
+            result = if (model.visibleResult(scope, taskId) == observedResult) observedResult else StudentTaskResultState.Loading,
+            onLoadResult = { model.loadResult(scope, taskId) },
             submission = submission,
             onSubmit = { model.submit(it, scope, taskId, online) },
             onCheck = { model.reconcile(scope, taskId, online) },
@@ -118,7 +121,8 @@ fun StudentTaskRow(task: StudentTaskSummary) {
 @Composable
 fun StudentTaskDetailScreen(state: StudentTaskDetailState, onBack: () -> Unit, onRetry: () -> Unit,
     modifier: Modifier = Modifier, submission: StudentSubmissionState = StudentSubmissionState.EDITING,
-    onSubmit: (String) -> Unit = {}, onCheck: () -> Unit = {}) {
+    onSubmit: (String) -> Unit = {}, onCheck: () -> Unit = {},
+    result: StudentTaskResultState = StudentTaskResultState.Loading, onLoadResult: () -> Unit = {}) {
     var answer by remember(state) { mutableStateOf("") }
     LaunchedEffect(submission) { if (submission == StudentSubmissionState.CONFIRMED) answer = "" }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -142,6 +146,32 @@ fun StudentTaskDetailScreen(state: StudentTaskDetailState, onBack: () -> Unit, o
                 Text(date ?: stringResource(R.string.student_task_detail_no_due))
                 Text(stringResource(R.string.student_task_detail_instructions), style = MaterialTheme.typography.titleMedium)
                 Text(task.description?.takeIf { it.isNotBlank() } ?: stringResource(R.string.student_task_detail_no_instructions))
+                if (task.status in setOf("SUBMITTED", "GRADED") || submission == StudentSubmissionState.CONFIRMED) {
+                    LaunchedEffect(task.id) { onLoadResult() }
+                    Text(stringResource(R.string.student_result_title), style = MaterialTheme.typography.titleMedium)
+                    when (result) {
+                        StudentTaskResultState.Loading -> CircularProgressIndicator()
+                        StudentTaskResultState.Error -> {
+                            Text(stringResource(R.string.student_result_error))
+                            Button(onClick = onLoadResult) { Text(stringResource(R.string.student_tasks_retry)) }
+                        }
+                        is StudentTaskResultState.Content -> {
+                            val submissionResult = result.result.submission
+                            if (submissionResult == null) Text(stringResource(R.string.student_result_empty))
+                            else {
+                                Text(stringResource(R.string.student_result_answer), style = MaterialTheme.typography.titleSmall)
+                                Text(submissionResult.content?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.student_result_no_text))
+                                Text(submissionResult.submittedAt)
+                                submissionResult.grade?.let { grade ->
+                                    Text(stringResource(R.string.student_result_grade), style = MaterialTheme.typography.titleSmall)
+                                    Text(grade.score)
+                                    Text(stringResource(R.string.student_result_feedback), style = MaterialTheme.typography.titleSmall)
+                                    Text(grade.feedback ?: stringResource(R.string.student_result_no_feedback))
+                                }
+                            }
+                        }
+                    }
+                }
                 if (task.periodClosed) Text(stringResource(R.string.student_task_detail_period_closed))
                 if ((task.status == "PENDING" && !task.periodClosed) ||
                     submission in setOf(StudentSubmissionState.CONFIRMED, StudentSubmissionState.UNCERTAIN, StudentSubmissionState.CHECKING)) {

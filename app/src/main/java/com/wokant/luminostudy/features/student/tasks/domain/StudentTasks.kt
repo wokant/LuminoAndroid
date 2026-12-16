@@ -8,7 +8,13 @@ data class StudentTaskDetail(val id: String, val title: String, val description:
 
 data class StudentTaskSubmissionReceipt(val id: String, val status: String)
 
+data class StudentTaskResult(val id: String, val status: String, val submission: Submission?) {
+    data class Submission(val content: String?, val submittedAt: String, val grade: Grade?)
+    data class Grade(val score: String, val feedback: String?)
+}
+
 interface StudentTasksRepository {
+    suspend fun result(schoolId: String, yearId: String, taskId: String): StudentTaskResult = throw UnsupportedOperationException()
     suspend fun submit(schoolId: String, yearId: String, taskId: String, content: String): StudentTaskSubmissionReceipt =
         throw UnsupportedOperationException()
     suspend fun detail(schoolId: String, yearId: String, taskId: String): StudentTaskDetail = throw UnsupportedOperationException()
