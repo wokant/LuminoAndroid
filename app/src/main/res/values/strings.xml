@@ -220,6 +220,8 @@
     <string name="guardian_content_news">Noticias y comunicados</string>
     <string name="guardian_content_events">Eventos escolares</string>
     <string name="guardian_content_empty">No hay información disponible.</string>
+    <string name="guardian_task_due">Fecha de entrega</string>
+    <string name="guardian_task_no_due">Sin fecha de entrega</string>
     <string name="guardian_task_pending">Pendiente</string>
     <string name="guardian_task_overdue">Vencida</string>
     <string name="guardian_task_submitted">Entregada</string>

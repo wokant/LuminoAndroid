@@ -48,11 +48,7 @@ fun GuardianContentScreen(feature: GuardianContentFeature, state: GuardianConten
             }
             is GuardianContentUiState.Content -> when (val data = state.data) {
                 is GuardianContentData.Tasks -> items(data.items, key = { it.id }) { task ->
-                    ContentCard(task.title) {
-                        Text(task.subjectName)
-                        Text(stringResource(taskStatus(task.studentStatus)), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        task.dueAt?.let { Text(contentDate(it)) }
-                    }
+                    GuardianTaskStatusCard(task)
                 }
                 is GuardianContentData.News -> items(data.items, key = { it.id }) { news ->
                     ContentCard(news.title) {
@@ -71,6 +67,20 @@ fun GuardianContentScreen(feature: GuardianContentFeature, state: GuardianConten
         }
         if (state is GuardianContentUiState.Content || state == GuardianContentUiState.Empty) {
             item { Button(onClick = onRetry) { Text(stringResource(R.string.retry)) } }
+        }
+    }
+}
+
+@Composable
+private fun GuardianTaskStatusCard(task: GuardianTask) {
+    ContentCard(task.title) {
+        Text(task.subjectName)
+        Text(stringResource(taskStatus(task.studentStatus)), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (task.dueAt != null) {
+            Text(stringResource(R.string.guardian_task_due))
+            Text(contentDate(task.dueAt), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Text(stringResource(R.string.guardian_task_no_due), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
