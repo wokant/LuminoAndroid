@@ -16,6 +16,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -30,6 +31,26 @@ import androidx.compose.ui.unit.dp
 import com.wokant.luminostudy.R
 import com.wokant.luminostudy.features.guardian.content.domain.*
 import kotlinx.coroutines.CancellationException
+
+@Composable
+fun GuardianContentRoute(
+    model: GuardianContentViewModel,
+    userId: String,
+    schoolId: String,
+    studentId: String,
+    academicYearId: String,
+    onBack: () -> Unit,
+) {
+    val snapshot by model.state.collectAsState()
+    val scopedState = model.stateFor(userId, schoolId, studentId, academicYearId)
+    val visibleState = if (scopedState == snapshot) scopedState else GuardianContentUiState.Hidden
+    GuardianContentScreen(
+        model.feature, visibleState, onBack,
+        onRetry = { model.load(userId, schoolId, studentId, academicYearId) },
+        scopeKey = "$userId|$schoolId|$studentId|$academicYearId",
+        loadTaskResult = { taskId -> model.taskResult(userId, schoolId, studentId, academicYearId, taskId) },
+    )
+}
 
 @Composable
 fun GuardianContentScreen(

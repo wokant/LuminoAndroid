@@ -61,7 +61,7 @@ class ConfiguredStudentTasksApi(private val baseUrl: String?, private val json: 
     override suspend fun result(schoolId: String, taskId: String, yearId: String) = api().result(schoolId, taskId, yearId)
     override suspend fun submit(schoolId: String, taskId: String, yearId: String, input: StudentTaskSubmissionInput) =
         api().submit(schoolId, taskId, yearId, input)
-    override suspend fun detail(schoolId: String, yearId: String, taskId: String) = api().detail(schoolId, taskId, yearId)
+    override suspend fun detail(schoolId: String, taskId: String, yearId: String) = api().detail(schoolId, taskId, yearId)
     override suspend fun years(schoolId: String) = api().years(schoolId)
     override suspend fun list(schoolId: String, yearId: String) = api().list(schoolId, yearId)
 }

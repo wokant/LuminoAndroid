@@ -48,9 +48,10 @@ fun StudentTasksRoute(model: StudentTasksViewModel, context: MobileContext, user
         )
         return
     }
-    val state by model.state.collectAsState()
-    val years by model.years.collectAsState()
-    val year by model.year.collectAsState()
+    // Read each flow before checking scope so the first response triggers recomposition.
+    val state = model.state.collectAsState().value
+    val years = model.years.collectAsState().value
+    val year = model.year.collectAsState().value
     val current = model.isCurrent(scope)
     val visible = if (current) state else StudentTasksUiState.Loading
     val selected = if (current) year else null

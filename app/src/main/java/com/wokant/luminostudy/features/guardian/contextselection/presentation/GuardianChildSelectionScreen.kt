@@ -44,7 +44,7 @@ import com.wokant.luminostudy.features.guardian.content.presentation.GuardianTas
 import com.wokant.luminostudy.features.guardian.content.presentation.GuardianNewsViewModel
 import com.wokant.luminostudy.features.guardian.content.presentation.GuardianEventsViewModel
 import com.wokant.luminostudy.features.guardian.content.presentation.GuardianContentViewModel
-import com.wokant.luminostudy.features.guardian.content.presentation.GuardianContentScreen
+import com.wokant.luminostudy.features.guardian.content.presentation.GuardianContentRoute
 import com.wokant.luminostudy.features.guardian.content.domain.GuardianContentFeature
 import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianGradesViewModel
 import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianAttendanceViewModel
@@ -141,14 +141,8 @@ fun GuardianChildSelectionScreen(
                     GuardianNotificationsScreen(notificationsViewModel, activeUserId, activeSchoolId,
                         onBack = { notificationsViewModel.clear(); academicDestination = GuardianAcademicDestination.DASHBOARD })
                 contentModel != null && academicYearId != null -> {
-                    GuardianContentScreen(contentModel.feature,
-                        contentModel.stateFor(activeUserId, activeSchoolId, child.studentId, academicYearId),
-                        onBack = { contentModel.clear(); academicDestination = GuardianAcademicDestination.DASHBOARD },
-                        onRetry = { contentModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId) },
-                        scopeKey = "$activeUserId|$activeSchoolId|${child.studentId}|$academicYearId",
-                        loadTaskResult = { taskId ->
-                            contentModel.taskResult(activeUserId, activeSchoolId, child.studentId, academicYearId, taskId)
-                        })
+                    GuardianContentRoute(contentModel, activeUserId, activeSchoolId, child.studentId, academicYearId,
+                        onBack = { contentModel.clear(); academicDestination = GuardianAcademicDestination.DASHBOARD })
                 }
                 progressModel != null && academicYearId != null -> {
                     val feature = progressModel.feature
