@@ -262,4 +262,15 @@
     <string name="teacher_absent">Absent</string>
     <string name="teacher_late">Late</string>
     <string name="teacher_justified">Excused</string>
+    <string name="teacher_tasks_title">Teacher tasks</string>
+    <string name="teacher_task_detail">Task details</string>
+    <string name="teacher_tasks_error">Could not load tasks.</string>
+    <string name="teacher_tasks_empty">No tasks</string>
+    <string name="teacher_task_published">Published</string>
+    <string name="teacher_task_archived">Archived</string>
+    <string name="teacher_task_unknown">Unknown task status</string>
+    <string name="teacher_task_draft">Draft</string>
+    <string name="teacher_task_max_score">Maximum score: %1$s</string>
+    <string name="teacher_task_submissions">Submissions: %1$d</string>
+    <string name="teacher_tasks_back">Back</string>
 </resources>

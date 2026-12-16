@@ -1,4 +1,6 @@
 package com.wokant.luminostudy.di
+import com.wokant.luminostudy.features.teacher.tasks.data.*
+import com.wokant.luminostudy.features.teacher.tasks.domain.TeacherTasksRepository
 
 import com.wokant.luminostudy.features.teacher.contextselection.data.ConfiguredTeacherContextApi
 import com.wokant.luminostudy.features.teacher.contextselection.data.TeacherContextApi
@@ -118,6 +120,16 @@ object NetworkModule {
     @Provides
     @Singleton
     fun teacherAttendanceRepository(api: TeacherAttendanceApi): TeacherAttendanceRepository = RemoteTeacherAttendanceRepository(api)
+
+    @Provides
+    @Singleton
+    fun teacherTasksApi(@Named("apiBaseUrl") baseUrl: String?, json: Json,
+        @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): TeacherTasksApi =
+        ConfiguredTeacherTasksApi(baseUrl, json, client)
+
+    @Provides
+    @Singleton
+    fun teacherTasksRepository(api: TeacherTasksApi): TeacherTasksRepository = RemoteTeacherTasksRepository(api)
 
     @Provides
     @Singleton

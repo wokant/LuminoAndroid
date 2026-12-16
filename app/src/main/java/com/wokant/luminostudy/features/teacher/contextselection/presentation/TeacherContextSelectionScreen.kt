@@ -1,5 +1,8 @@
 package com.wokant.luminostudy.features.teacher.contextselection.presentation
 
+import com.wokant.luminostudy.features.teacher.tasks.presentation.TeacherTasksViewModel
+import com.wokant.luminostudy.features.teacher.tasks.presentation.TeacherTasksScope
+import com.wokant.luminostudy.features.teacher.tasks.presentation.TeacherTasksRoute
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +35,7 @@ import com.wokant.luminostudy.features.teacher.dashboard.presentation.TeacherDas
 fun TeacherContextRoute(
     viewModel: TeacherContextViewModel,
     dashboardViewModel: TeacherDashboardViewModel,
+    tasksViewModel: TeacherTasksViewModel,
     gradesViewModel: com.wokant.luminostudy.features.teacher.grades.presentation.TeacherGradesViewModel,
     attendanceViewModel: com.wokant.luminostudy.features.teacher.attendance.presentation.TeacherAttendanceViewModel,
     academicViewModel: com.wokant.luminostudy.features.teacher.studentsschedule.presentation.TeacherAcademicViewModel,
@@ -46,10 +50,16 @@ fun TeacherContextRoute(
     LaunchedEffect(userId, schoolId) { viewModel.load(userId, schoolId) }
     val scopedState = if (observed == TeacherContextUiState.Hidden) observed else viewModel.stateFor(userId, schoolId)
     var page by remember(userId, schoolId) { mutableStateOf<TeacherAcademicPage?>(null) }
+    var tasks by remember(userId, schoolId) { mutableStateOf(false) }
     var grades by remember(userId, schoolId) { mutableStateOf(false) }
     var attendance by remember(userId, schoolId) { mutableStateOf(false) }
     val selected = (scopedState as? TeacherContextUiState.Content)?.let { content ->
         content.assignments.firstOrNull { it.id == content.selectedId }
+    }
+    if (tasks && selected != null) {
+        TeacherTasksRoute(tasksViewModel, TeacherTasksScope(userId, schoolId, selected.id, "$userId|$schoolId|${selected.id}"),
+            onBack = { tasks = false; tasksViewModel.clear() })
+        return
     }
     if (attendance && selected != null) {
         com.wokant.luminostudy.features.teacher.attendance.presentation.TeacherAttendanceRoute(
@@ -81,6 +91,7 @@ fun TeacherContextRoute(
         state = scopedState,
         dashboardViewModel = dashboardViewModel,
         onOpen = { page = it },
+        onTasks = { tasks = true },
         onGrades = { grades = true },
         onAttendance = { attendance = true },
         institutionName = institutionName,
@@ -98,6 +109,7 @@ fun TeacherContextSelectionScreen(
     state: TeacherContextUiState,
     dashboardViewModel: TeacherDashboardViewModel,
     onOpen: (TeacherAcademicPage) -> Unit = {},
+    onTasks: () -> Unit = {},
     onGrades: () -> Unit = {},
     onAttendance: () -> Unit = {},
     institutionName: String,
@@ -135,6 +147,7 @@ fun TeacherContextSelectionScreen(
                             onSelect = { id -> dashboardViewModel.authorizedSelection(content, id)?.let(onSelect) },
                             onChangeAssignment = onChangeAssignment,
                             onOpen = onOpen,
+                            onTasks = onTasks,
                             onGrades = onGrades,
                             onAttendance = onAttendance,
                             modifier = Modifier.weight(1f),

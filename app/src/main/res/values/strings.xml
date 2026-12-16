@@ -262,4 +262,15 @@
     <string name="teacher_absent">Ausente</string>
     <string name="teacher_late">Tarde</string>
     <string name="teacher_justified">Justificado</string>
+    <string name="teacher_tasks_title">Tareas docentes</string>
+    <string name="teacher_task_detail">Detalle de tarea</string>
+    <string name="teacher_tasks_error">No se pudieron cargar las tareas.</string>
+    <string name="teacher_tasks_empty">Sin tareas</string>
+    <string name="teacher_task_published">Publicada</string>
+    <string name="teacher_task_archived">Archivada</string>
+    <string name="teacher_task_unknown">Estado de tarea desconocido</string>
+    <string name="teacher_task_draft">Borrador</string>
+    <string name="teacher_task_max_score">Puntaje máximo: %1$s</string>
+    <string name="teacher_task_submissions">Entregas: %1$d</string>
+    <string name="teacher_tasks_back">Volver</string>
 </resources>

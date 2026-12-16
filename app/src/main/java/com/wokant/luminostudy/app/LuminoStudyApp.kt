@@ -1,5 +1,6 @@
 package com.wokant.luminostudy.app
 
+import com.wokant.luminostudy.features.teacher.tasks.presentation.TeacherTasksViewModel
 import com.wokant.luminostudy.features.contextselection.presentation.MobileContextLoadingScreen
 import com.wokant.luminostudy.features.contextselection.presentation.InstitutionSelectionScreen
 import com.wokant.luminostudy.features.contextselection.presentation.RoleSelectionScreen
@@ -82,6 +83,7 @@ fun LuminoStudyApp(
     teacherContextViewModel: TeacherContextViewModel? = null,
     teacherDashboardViewModel: TeacherDashboardViewModel? = null,
     teacherAcademicViewModel: TeacherAcademicViewModel? = null,
+    teacherTasksViewModel: TeacherTasksViewModel? = null,
     teacherGradesViewModel: TeacherGradesViewModel? = null,
     teacherAttendanceViewModel: TeacherAttendanceViewModel? = null,
 ) {
@@ -115,6 +117,7 @@ fun LuminoStudyApp(
         if (portal?.context?.role != MobileRole.TEACHER) teacherContextViewModel?.clear()
         teacherAcademicViewModel?.clear()
         teacherGradesViewModel?.clear()
+        teacherTasksViewModel?.clear()
         teacherAttendanceViewModel?.clear()
         if (portal == null) {
             guardianContextViewModel?.clear()
@@ -237,12 +240,13 @@ fun LuminoStudyApp(
                         onLogout = loginViewModel::logout,
                         onRetry = { guardianContextViewModel.load(portal.user.id, portal.context.schoolId) },
                     )
-                } else if (portal.context.role == MobileRole.TEACHER && teacherContextViewModel != null && teacherDashboardViewModel != null && teacherAcademicViewModel != null && teacherGradesViewModel != null && teacherAttendanceViewModel != null) {
+                } else if (portal.context.role == MobileRole.TEACHER && teacherContextViewModel != null && teacherDashboardViewModel != null && teacherAcademicViewModel != null && teacherGradesViewModel != null && teacherTasksViewModel != null && teacherAttendanceViewModel != null) {
                     TeacherContextRoute(
                         viewModel = teacherContextViewModel,
                         dashboardViewModel = teacherDashboardViewModel,
                         academicViewModel = teacherAcademicViewModel,
                         gradesViewModel = teacherGradesViewModel,
+                        tasksViewModel = teacherTasksViewModel,
                         attendanceViewModel = teacherAttendanceViewModel,
                         userId = portal.user.id,
                         schoolId = portal.context.schoolId,
