@@ -12,6 +12,7 @@ class TeacherTaskSubmissionsTest {
     @Test fun lateResponseCannotExposePreviousContext() = runTest {
         val gate = CompletableDeferred<Unit>()
         val repository = object : TeacherTasksRepository {
+            override suspend fun grade(schoolId: String, taskId: String, input: TeacherTaskGradeWrite): TeacherTaskGradeReceipt = error("Unexpected")
             override suspend fun submissions(schoolId: String, assignmentId: String, taskId: String): List<TeacherTaskSubmission> {
                 if (assignmentId == "old") withContext(NonCancellable) { gate.await() }
                 return emptyList()

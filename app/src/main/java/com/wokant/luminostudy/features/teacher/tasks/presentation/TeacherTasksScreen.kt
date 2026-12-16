@@ -28,7 +28,8 @@ fun TeacherTasksRoute(model: TeacherTasksViewModel, scope: TeacherTasksScope, on
     val observed by model.state.collectAsState()
     LaunchedEffect(scope, taskId) { model.load(scope, taskId) }
     if (submissions && taskId != null) {
-        TeacherTaskSubmissionsRoute(model.submissions, scope, taskId!!) { submissions = false }
+        TeacherTaskSubmissionsRoute(model.submissions, scope, taskId!!, onBack = { submissions = false },
+            task = (model.stateFor(scope, observed) as? TeacherTasksState.Detail)?.task, grading = model.grading)
         return
     }
     if (authoring) {

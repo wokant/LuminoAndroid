@@ -6,6 +6,7 @@ data class TeacherTask(
     val periodName: String, val subjectName: String, val classroomName: String,
     val submissionCount: Int,
     val periodId: String = "", val scaleId: String = "", val periodClosed: Boolean = false, val teachingAssignmentId: String = "",
+    val scaleMinimum: String = "", val scaleMaximum: String = "",
 )
 
 data class TeacherTaskOptions(val periods: List<Period>, val scales: List<Scale>) {
@@ -24,7 +25,12 @@ data class TeacherTaskSubmission(
     data class Grade(val score: String, val feedback: String?, val updatedAt: String)
 }
 
+data class TeacherTaskGradeWrite(val enrollmentId: String, val submissionId: String, val expectedGradeUpdatedAt: String?,
+    val score: String, val feedback: String?)
+data class TeacherTaskGradeReceipt(val id: String, val score: String, val feedback: String?, val updatedAt: String)
+
 interface TeacherTasksRepository {
+    suspend fun grade(schoolId: String, taskId: String, input: TeacherTaskGradeWrite): TeacherTaskGradeReceipt
     suspend fun submissions(schoolId: String, assignmentId: String, taskId: String): List<TeacherTaskSubmission>
     suspend fun options(schoolId: String, assignmentId: String): TeacherTaskOptions
     suspend fun create(schoolId: String, input: TeacherTaskCreate): TeacherTask

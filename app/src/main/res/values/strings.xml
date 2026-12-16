@@ -252,7 +252,7 @@
     <string name="teacher_grade_uncertain">No se pudo confirmar el resultado. Consulta el estado antes de registrar otra calificación.</string>
     <string name="teacher_check_status">Consultar estado</string>
     <string name="teacher_no_grades">Sin calificaciones disponibles</string>
-    <string name="teacher_grade_score">Calificación</string>
+    <string name="teacher_task_grade_score">Puntaje</string>
     <string name="teacher_grade_comment">Comentario</string>
     <string name="teacher_grade_reason">Motivo de modificación</string>
     <string name="teacher_save_grade">Guardar</string>
@@ -296,4 +296,10 @@
     <string name="teacher_submission_late">Tardía</string>
     <string name="teacher_submission_unknown">Estado de entrega desconocido</string>
     <string name="teacher_submission_reviewed">Revisada</string>
+    <string name="teacher_grade_submission">Calificar entrega</string>
+    <string name="teacher_grade_feedback">Retroalimentación</string>
+    <string name="teacher_grade_confirmed">Calificación confirmada</string>
+    <string name="teacher_grade_conflict">La calificación cambió. Consulta el estado antes de editar.</string>
+    <string name="teacher_grade_reload">Recargar calificación</string>
+    <string name="teacher_grade_score">Calificación</string>
 </resources>
