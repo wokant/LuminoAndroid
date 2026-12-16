@@ -9,9 +9,12 @@ class RemoteGuardianContentRepository(private val api: GuardianAcademicApi) : Gu
     override suspend fun load(feature: GuardianContentFeature, schoolId: String, studentId: String, academicYearId: String): GuardianContentData {
         if (listOf(schoolId, studentId, academicYearId).any(String::isBlank)) throw ApiFailure.InvalidResponse
         val result = when (feature) {
-            GuardianContentFeature.TASKS -> api.tasks(schoolId, studentId, academicYearId).validated(studentId, academicYearId).let { body ->
-                GuardianContentData.Tasks(body.studentId, body.academicYearId, body.items.map {
-                    GuardianTask(it.id, it.title, it.dueAt, it.subjectName, it.studentStatus)
+            GuardianContentFeature.TASKS -> {
+                val response = api.tasks(schoolId, studentId, academicYearId)
+                if (!response.isSuccessful) throw ApiFailure.Http(response.code(), null)
+                val items = response.body() ?: throw ApiFailure.InvalidResponse
+                GuardianContentData.Tasks(studentId, academicYearId, items.map {
+                    GuardianTask(it.id, it.title, it.dueAt, it.subjectName, it.status)
                 })
             }
             GuardianContentFeature.NEWS -> api.news(schoolId, studentId, academicYearId).validated(studentId, academicYearId).let { body ->

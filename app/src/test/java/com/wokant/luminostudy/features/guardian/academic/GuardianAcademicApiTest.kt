@@ -1,5 +1,8 @@
 package com.wokant.luminostudy.features.guardian.academic
 
+import com.wokant.luminostudy.features.guardian.content.data.RemoteGuardianContentRepository
+import com.wokant.luminostudy.features.guardian.content.domain.GuardianContentData
+import com.wokant.luminostudy.features.guardian.content.domain.GuardianContentFeature
 import com.wokant.luminostudy.features.guardian.academic.data.ConfiguredGuardianAcademicApi
 import com.wokant.luminostudy.features.guardian.academic.data.RemoteGuardianScheduleRepository
 import com.wokant.luminostudy.features.guardian.academic.data.RemoteGuardianSubjectsRepository
@@ -14,6 +17,22 @@ import org.junit.Test
 import javax.inject.Provider
 
 class GuardianAcademicApiTest {
+    @Test
+    fun tasksUseMinimizedChildScopedContract() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(200).setBody(
+                """[{"id":"task-a","title":"Synthetic task","dueAt":null,"subjectName":"Math","status":"OVERDUE"}]""",
+            ))
+            val data = RemoteGuardianContentRepository(api(server)).load(GuardianContentFeature.TASKS, "school-a", "child-a", "year-a") as GuardianContentData.Tasks
+            assertEquals("child-a", data.studentId)
+            assertEquals("year-a", data.academicYearId)
+            assertEquals("OVERDUE", data.items.single().studentStatus)
+            val request = server.takeRequest()
+            assertEquals("/api/v1/guardian-portal/mobile/children/child-a/task-details?academicYearId=year-a", request.path)
+            assertEquals("school-a", request.getHeader("X-School-Id"))
+        }
+    }
+
     @Test
     fun subjectsUsesGuardianMobileRouteContextAndMinimalProjection() = runBlocking {
         MockWebServer().use { server ->
