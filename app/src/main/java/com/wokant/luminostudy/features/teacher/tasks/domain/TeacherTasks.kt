@@ -17,7 +17,15 @@ data class TeacherTaskCreate(val requestId: String, val teachingAssignmentId: St
 data class TeacherTaskUpdate(val expectedUpdatedAt: String, val title: String, val description: String,
     val dueAt: String?, val maxScore: String, val status: String?)
 
+data class TeacherTaskSubmission(
+    val id: String, val enrollmentId: String, val studentName: String, val content: String?,
+    val submittedAt: String, val status: String, val grade: Grade?,
+) {
+    data class Grade(val score: String, val feedback: String?, val updatedAt: String)
+}
+
 interface TeacherTasksRepository {
+    suspend fun submissions(schoolId: String, assignmentId: String, taskId: String): List<TeacherTaskSubmission>
     suspend fun options(schoolId: String, assignmentId: String): TeacherTaskOptions
     suspend fun create(schoolId: String, input: TeacherTaskCreate): TeacherTask
     suspend fun update(schoolId: String, taskId: String, input: TeacherTaskUpdate): TeacherTask

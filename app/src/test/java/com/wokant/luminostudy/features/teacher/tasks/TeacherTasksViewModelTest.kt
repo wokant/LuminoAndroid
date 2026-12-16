@@ -28,6 +28,7 @@ class TeacherTasksViewModelTest {
     @Test fun lateResponseCannotReplaceNewContext() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val repository = object : TeacherTasksRepository {
+            override suspend fun submissions(schoolId: String, assignmentId: String, taskId: String): List<com.wokant.luminostudy.features.teacher.tasks.domain.TeacherTaskSubmission> = error("Unexpected")
             override suspend fun options(schoolId: String, assignmentId: String): TeacherTaskOptions = error("Unexpected options")
             override suspend fun create(schoolId: String, input: TeacherTaskCreate): TeacherTask = error("Unexpected create")
             override suspend fun update(schoolId: String, taskId: String, input: TeacherTaskUpdate): TeacherTask = error("Unexpected update")

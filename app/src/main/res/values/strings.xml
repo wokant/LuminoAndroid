@@ -285,4 +285,15 @@
     <string name="teacher_task_publish">Publicar tarea</string>
     <string name="teacher_task_invalid">Revisa los campos y las opciones seleccionadas.</string>
     <string name="teacher_task_save">Guardar</string>
+    <string name="teacher_submissions_view">Consultar entregas</string>
+    <string name="teacher_submissions_error">No se pudieron cargar las entregas.</string>
+    <string name="teacher_submissions_empty">Sin entregas</string>
+    <string name="teacher_submission_content">Respuesta entregada</string>
+    <string name="teacher_submission_result">Resultado</string>
+    <string name="teacher_submission_score">Puntaje: %1$s</string>
+    <string name="teacher_submission_submitted">Entregada</string>
+    <string name="teacher_submission_graded">Calificada</string>
+    <string name="teacher_submission_late">Tardía</string>
+    <string name="teacher_submission_unknown">Estado de entrega desconocido</string>
+    <string name="teacher_submission_reviewed">Revisada</string>
 </resources>
