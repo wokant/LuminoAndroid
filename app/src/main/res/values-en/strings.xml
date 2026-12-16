@@ -273,4 +273,16 @@
     <string name="teacher_task_max_score">Maximum score: %1$s</string>
     <string name="teacher_task_submissions">Submissions: %1$d</string>
     <string name="teacher_tasks_back">Back</string>
+    <string name="teacher_task_create">Create task</string>
+    <string name="teacher_task_edit">Edit task</string>
+    <string name="teacher_task_conflict">The task changed. Reload before editing.</string>
+    <string name="teacher_task_check">Check status</string>
+    <string name="teacher_task_uncertain">The result could not be confirmed. Check the status before continuing.</string>
+    <string name="teacher_task_title">Title</string>
+    <string name="teacher_task_instructions">Instructions</string>
+    <string name="teacher_task_score">Maximum score</string>
+    <string name="teacher_task_due">Due date ISO 8601</string>
+    <string name="teacher_task_publish">Publish task</string>
+    <string name="teacher_task_invalid">Check the fields and selected options.</string>
+    <string name="teacher_task_save">Save</string>
 </resources>

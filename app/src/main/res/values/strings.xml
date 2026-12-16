@@ -273,4 +273,16 @@
     <string name="teacher_task_max_score">Puntaje máximo: %1$s</string>
     <string name="teacher_task_submissions">Entregas: %1$d</string>
     <string name="teacher_tasks_back">Volver</string>
+    <string name="teacher_task_create">Crear tarea</string>
+    <string name="teacher_task_edit">Editar tarea</string>
+    <string name="teacher_task_conflict">La tarea cambió. Recarga antes de editar.</string>
+    <string name="teacher_task_check">Consultar estado</string>
+    <string name="teacher_task_uncertain">No se pudo confirmar el resultado. Consulta el estado antes de continuar.</string>
+    <string name="teacher_task_title">Título</string>
+    <string name="teacher_task_instructions">Instrucciones</string>
+    <string name="teacher_task_score">Puntaje máximo</string>
+    <string name="teacher_task_due">Fecha de entrega ISO 8601</string>
+    <string name="teacher_task_publish">Publicar tarea</string>
+    <string name="teacher_task_invalid">Revisa los campos y las opciones seleccionadas.</string>
+    <string name="teacher_task_save">Guardar</string>
 </resources>

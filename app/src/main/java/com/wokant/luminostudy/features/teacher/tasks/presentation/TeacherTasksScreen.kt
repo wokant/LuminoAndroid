@@ -21,20 +21,32 @@ import com.wokant.luminostudy.features.teacher.tasks.domain.TeacherTask
 
 @Composable
 fun TeacherTasksRoute(model: TeacherTasksViewModel, scope: TeacherTasksScope, onBack: () -> Unit) {
+    var authoring by remember(scope) { mutableStateOf(false) }
+    var editingTask by remember(scope) { mutableStateOf<TeacherTask?>(null) }
     var taskId by remember(scope) { mutableStateOf<String?>(null) }
     val observed by model.state.collectAsState()
     LaunchedEffect(scope, taskId) { model.load(scope, taskId) }
+    if (authoring) {
+        TeacherTaskAuthoringScreen(model.authoring, scope, editingTask) {
+            authoring = false
+            editingTask = null
+            model.load(scope, taskId)
+        }
+        return
+    }
     BackHandler { if (taskId != null) taskId = null else onBack() }
     TeacherTasksScreen(model.stateFor(scope, observed), taskId, onSelect = { taskId = it },
         onBack = { if (taskId != null) taskId = null else onBack() },
-        onRetry = { model.load(scope, taskId) })
+        onRetry = { model.load(scope, taskId) },
+        onAuthor = { task -> editingTask = task; authoring = true })
 }
 
 @Composable
-fun TeacherTasksScreen(state: TeacherTasksState, taskId: String?, onSelect: (String) -> Unit, onBack: () -> Unit, onRetry: () -> Unit) {
+fun TeacherTasksScreen(state: TeacherTasksState, taskId: String?, onSelect: (String) -> Unit, onBack: () -> Unit, onRetry: () -> Unit, onAuthor: (TeacherTask?) -> Unit = {}) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(if (taskId == null) R.string.teacher_tasks_title else R.string.teacher_task_detail),
             style = MaterialTheme.typography.headlineSmall)
+        if (taskId == null) Button(onClick = { onAuthor(null) }) { Text(stringResource(R.string.teacher_task_create)) }
         when (state) {
             TeacherTasksState.Loading -> CircularProgressIndicator()
             TeacherTasksState.ConnectionRequired -> { Text(stringResource(R.string.connection_required_message)); Button(onClick = onRetry) { Text(stringResource(R.string.retry)) } }
@@ -50,6 +62,7 @@ fun TeacherTasksScreen(state: TeacherTasksState, taskId: String?, onSelect: (Str
             is TeacherTasksState.Detail -> if (state.task.id == taskId) {
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
+                        if (!state.task.periodClosed) Button(onClick = { onAuthor(state.task) }) { Text(stringResource(R.string.teacher_task_edit)) }
                         TeacherTaskSummary(state.task)
                         state.task.description?.let { Text(it) }
                         Text("${state.task.subjectName} · ${state.task.classroomName}")

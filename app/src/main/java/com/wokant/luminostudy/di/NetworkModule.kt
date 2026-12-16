@@ -125,7 +125,7 @@ object NetworkModule {
     @Singleton
     fun teacherTasksApi(@Named("apiBaseUrl") baseUrl: String?, json: Json,
         @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): TeacherTasksApi =
-        ConfiguredTeacherTasksApi(baseUrl, json, client)
+        ConfiguredTeacherTasksApi(baseUrl, json, academicWriteClient(client))
 
     @Provides
     @Singleton
@@ -148,7 +148,7 @@ object NetworkModule {
                 .addInterceptor { chain ->
                     val request = chain.request()
                     val body = request.body
-                    if (request.method != "POST" || body == null) chain.proceed(request)
+                    if (request.method !in setOf("POST", "PATCH") || body == null) chain.proceed(request)
                     else {
                         val once = object : okhttp3.RequestBody() {
                             override fun contentType() = body.contentType()
