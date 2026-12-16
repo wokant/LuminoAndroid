@@ -334,4 +334,5 @@
     <string name="student_result_feedback">Retroalimentación</string>
     <string name="student_result_no_feedback">Sin retroalimentación</string>
     <string name="student_result_no_text">Sin respuesta en texto</string>
+    <string name="guardian_result_title">Resultado de la tarea</string>
 </resources>

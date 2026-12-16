@@ -60,6 +60,15 @@ abstract class GuardianContentViewModel(private val repository: GuardianContentR
     fun stateFor(userId: String, schoolId: String, studentId: String, academicYearId: String): GuardianContentUiState =
         if (scope == Scope(userId, schoolId, studentId, academicYearId)) mutableState.value else GuardianContentUiState.Hidden
 
+    suspend fun taskResult(userId: String, schoolId: String, studentId: String, academicYearId: String, taskId: String): GuardianTaskResult {
+        val current = Scope(userId, schoolId, studentId, academicYearId)
+        val version = generation.get()
+        if (feature != GuardianContentFeature.TASKS || scope != current) throw CancellationException()
+        val result = repository.loadTaskResult(schoolId, studentId, academicYearId, taskId)
+        if (scope != current || generation.get() != version || result.id != taskId) throw CancellationException()
+        return result
+    }
+
     fun clear() {
         generation.incrementAndGet()
         request?.cancel()

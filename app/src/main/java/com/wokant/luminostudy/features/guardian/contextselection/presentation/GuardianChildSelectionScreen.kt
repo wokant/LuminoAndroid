@@ -144,7 +144,11 @@ fun GuardianChildSelectionScreen(
                     GuardianContentScreen(contentModel.feature,
                         contentModel.stateFor(activeUserId, activeSchoolId, child.studentId, academicYearId),
                         onBack = { contentModel.clear(); academicDestination = GuardianAcademicDestination.DASHBOARD },
-                        onRetry = { contentModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId) })
+                        onRetry = { contentModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId) },
+                        scopeKey = "$activeUserId|$activeSchoolId|${child.studentId}|$academicYearId",
+                        loadTaskResult = { taskId ->
+                            contentModel.taskResult(activeUserId, activeSchoolId, child.studentId, academicYearId, taskId)
+                        })
                 }
                 progressModel != null && academicYearId != null -> {
                     val feature = progressModel.feature
