@@ -30,12 +30,16 @@ sealed interface StudentTaskDetailState {
     data class Content(val task: StudentTaskDetail) : StudentTaskDetailState
 }
 
+enum class StudentSubmissionState { EDITING, SENDING, CHECKING, CONFIRMED, UNCERTAIN, REJECTED }
+data class StudentWriteKey(val user: String, val school: String, val year: String, val task: String)
+
 data class StudentTasksScope(val userId: String, val schoolId: String, val networkRevision: Long)
 
 @HiltViewModel
 class StudentTasksViewModel @Inject constructor(
     private val repository: StudentTasksRepository,
     private val connectivity: ConnectivityRestorationEvents,
+    private val writeStore: StudentTaskWriteStore,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow<StudentTasksUiState>(StudentTasksUiState.Loading)
     val state: StateFlow<StudentTasksUiState> = mutableState.asStateFlow()
@@ -45,6 +49,9 @@ class StudentTasksViewModel @Inject constructor(
     val year = mutableYear.asStateFlow()
     private val mutableDetail = MutableStateFlow<StudentTaskDetailState>(StudentTaskDetailState.Loading)
     val detail = mutableDetail.asStateFlow()
+    private val mutableSubmission = MutableStateFlow(StudentSubmissionState.EDITING)
+    val submission = mutableSubmission.asStateFlow()
+    private var writeJob: Job? = null
     private var detailJob: Job? = null
     private var detailRevision = 0L
     private var detailId: String? = null
@@ -118,13 +125,81 @@ class StudentTasksViewModel @Inject constructor(
         detailJob = viewModelScope.launch {
             try {
                 val task = repository.detail(expected.schoolId, year, taskId)
-                if (token == detailRevision) mutableDetail.value = StudentTaskDetailState.Content(task)
+                if (token == detailRevision) {
+                    mutableDetail.value = StudentTaskDetailState.Content(task)
+                    val key = StudentWriteKey(expected.userId, expected.schoolId, year, taskId)
+                    if (runCatching { writeStore.contains(key) }.getOrDefault(true)) {
+                        if (task.status in setOf("SUBMITTED", "GRADED")) {
+                            runCatching { writeStore.remove(key) }
+                            mutableSubmission.value = StudentSubmissionState.CONFIRMED
+                        } else mutableSubmission.value = StudentSubmissionState.UNCERTAIN
+                    }
+                }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { if (token == detailRevision) mutableDetail.value = StudentTaskDetailState.Error }
         }
     }
 
+    fun submit(text: String, expected: StudentTasksScope, taskId: String, online: Boolean) {
+        val content = text.trim()
+        val year = mutableYear.value ?: return
+        val task = (mutableDetail.value as? StudentTaskDetailState.Content)?.task ?: return
+        if (!online || connectivity.isKnownOffline() || scope != expected || detailId != taskId ||
+            task.status != "PENDING" || task.periodClosed || !beforeDeadline(task.dueAt) ||
+            mutableSubmission.value !in setOf(StudentSubmissionState.EDITING, StudentSubmissionState.REJECTED) ||
+            content.isBlank() || content.length > 10000) return
+        val key = StudentWriteKey(expected.userId, expected.schoolId, year, taskId)
+        if (!runCatching { writeStore.claim(key) }.getOrDefault(false)) { mutableSubmission.value = StudentSubmissionState.UNCERTAIN; return }
+        mutableSubmission.value = StudentSubmissionState.SENDING
+        val token = detailRevision
+        writeJob = viewModelScope.launch {
+            try {
+                repository.submit(expected.schoolId, year, taskId, content)
+                if (token == detailRevision) {
+                    // Keep the marker until a subsequent authorized read confirms the write.
+                    mutableSubmission.value = StudentSubmissionState.CONFIRMED
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                if (token != detailRevision) return@launch
+                if (e is com.wokant.luminostudy.network.ApiFailure.Http && e.statusCode in setOf(400, 401, 403, 404, 422)) {
+                    runCatching { writeStore.remove(key) }
+                    mutableSubmission.value = StudentSubmissionState.REJECTED
+                } else {
+                    mutableSubmission.value = StudentSubmissionState.UNCERTAIN
+                    reconcile(expected, taskId, online)
+                }
+            }
+        }
+    }
+
+    fun reconcile(expected: StudentTasksScope, taskId: String, online: Boolean) {
+        val year = mutableYear.value ?: return
+        if (!online || connectivity.isKnownOffline() || scope != expected || detailId != taskId ||
+            mutableSubmission.value != StudentSubmissionState.UNCERTAIN) return
+        val key = StudentWriteKey(expected.userId, expected.schoolId, year, taskId)
+        val token = detailRevision
+        mutableSubmission.value = StudentSubmissionState.CHECKING
+        writeJob = viewModelScope.launch {
+            val task = try { repository.detail(expected.schoolId, year, taskId) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+            if (token != detailRevision) return@launch
+            if (task != null && task.status in setOf("SUBMITTED", "GRADED")) {
+                runCatching { writeStore.remove(key) }
+                mutableDetail.value = StudentTaskDetailState.Content(task)
+                mutableSubmission.value = StudentSubmissionState.CONFIRMED
+            } else mutableSubmission.value = StudentSubmissionState.UNCERTAIN
+        }
+    }
+
+    private fun beforeDeadline(value: String?): Boolean = value == null ||
+        runCatching { !java.time.Instant.parse(value).isBefore(java.time.Instant.now()) }.getOrDefault(false)
+
     fun clearDetail() {
+        writeJob?.cancel()
+        writeJob = null
+        mutableSubmission.value = StudentSubmissionState.EDITING
         detailRevision++
         detailJob?.cancel()
         detailJob = null

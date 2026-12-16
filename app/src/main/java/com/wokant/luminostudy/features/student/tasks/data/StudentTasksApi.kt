@@ -10,6 +10,8 @@ import okhttp3.OkHttpClient
 import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import retrofit2.http.Body
+import retrofit2.http.POST
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.Query
@@ -24,7 +26,13 @@ import javax.inject.Provider
 @Serializable data class StudentTaskDetailDto(val id: String, val title: String, val description: String? = null,
     val dueAt: String? = null, val subjectName: String, val status: String, val periodClosed: Boolean)
 
+@Serializable data class StudentTaskSubmissionInput(val content: String)
+@Serializable data class StudentTaskSubmissionReceiptDto(val id: String, val status: String)
+
 interface StudentTasksApi {
+    @POST("student-portal/mobile/task-details/{id}/submissions")
+    suspend fun submit(@Header("X-School-Id") schoolId: String, @Path("id") taskId: String,
+        @Query("academicYearId") yearId: String, @Body input: StudentTaskSubmissionInput): Response<StudentTaskSubmissionReceiptDto>
     @GET("student-portal/mobile/task-details/{id}")
     suspend fun detail(@Header("X-School-Id") schoolId: String, @Path("id") taskId: String,
         @Query("academicYearId") yearId: String): Response<StudentTaskDetailDto>
@@ -42,6 +50,8 @@ class ConfiguredStudentTasksApi(private val baseUrl: String?, private val json: 
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build()
             .create(StudentTasksApi::class.java).also { delegate = it }
     }
+    override suspend fun submit(schoolId: String, taskId: String, yearId: String, input: StudentTaskSubmissionInput) =
+        api().submit(schoolId, taskId, yearId, input)
     override suspend fun detail(schoolId: String, yearId: String, taskId: String) = api().detail(schoolId, taskId, yearId)
     override suspend fun years(schoolId: String) = api().years(schoolId)
     override suspend fun list(schoolId: String, yearId: String) = api().list(schoolId, yearId)
@@ -52,6 +62,13 @@ class RemoteStudentTasksRepository(private val api: StudentTasksApi) : StudentTa
     private fun <T> Response<T>.bodyOrThrow(): T {
         if (!isSuccessful) throw ApiFailure.Http(code(), null)
         return body() ?: throw ApiFailure.InvalidResponse
+    }
+    override suspend fun submit(schoolId: String, yearId: String, taskId: String, content: String): StudentTaskSubmissionReceipt {
+        if (schoolId.isBlank() || !validId(yearId) || !validId(taskId) || content.isBlank() || content.length > 10000)
+            throw ApiFailure.InvalidResponse
+        val receipt = api.submit(schoolId, taskId, yearId, StudentTaskSubmissionInput(content)).bodyOrThrow()
+        if (!receipt.id.equals(taskId, ignoreCase = true) || receipt.status != "SUBMITTED") throw ApiFailure.InvalidResponse
+        return StudentTaskSubmissionReceipt(receipt.id, receipt.status)
     }
     override suspend fun detail(schoolId: String, yearId: String, taskId: String): StudentTaskDetail {
         if (schoolId.isBlank() || !validId(yearId) || !validId(taskId)) throw ApiFailure.InvalidResponse

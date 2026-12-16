@@ -27,7 +27,7 @@ class StudentTasksDetailTest {
             }
         }
         val connectivity = ConnectivityRestorationEvents().apply { initialize(currentNetworkKey = 1, isValidated = true) }
-        val model = StudentTasksViewModel(repo, connectivity)
+        val model = StudentTasksViewModel(repo, connectivity, MemoryStudentTaskWriteStore())
         val revision = connectivity.network.value.lossRevision
         val old = StudentTasksScope("old", "school", revision)
         model.load(MobileContext("school", MobileRole.STUDENT), "old", true)

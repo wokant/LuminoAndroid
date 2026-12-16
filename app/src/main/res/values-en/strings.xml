@@ -318,4 +318,10 @@
     <string name="student_task_detail_instructions">Instructions</string>
     <string name="student_task_detail_no_instructions">No additional instructions</string>
     <string name="student_task_detail_period_closed">Academic period closed</string>
+    <string name="student_submit_answer">Text response</string>
+    <string name="student_submit_send">Submit response</string>
+    <string name="student_submit_confirmed">Submission recorded</string>
+    <string name="student_submit_rejected">The submission could not be saved.</string>
+    <string name="student_submit_uncertain">The submission could not be confirmed. Do not send it again.</string>
+    <string name="student_submit_check">Check submission status</string>
 </resources>

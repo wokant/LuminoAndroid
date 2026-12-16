@@ -125,7 +125,7 @@ object NetworkModule {
     @Singleton
     fun studentTasksApi(@Named("apiBaseUrl") baseUrl: String?, json: Json,
         @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): com.wokant.luminostudy.features.student.tasks.data.StudentTasksApi =
-        com.wokant.luminostudy.features.student.tasks.data.ConfiguredStudentTasksApi(baseUrl, json, client)
+        com.wokant.luminostudy.features.student.tasks.data.ConfiguredStudentTasksApi(baseUrl, json, academicWriteClient(client))
 
     @Provides
     @Singleton
