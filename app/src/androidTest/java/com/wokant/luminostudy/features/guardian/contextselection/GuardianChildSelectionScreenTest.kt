@@ -7,6 +7,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -25,6 +27,13 @@ import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboa
 import com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianMobileDashboard
 import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardUiState
 import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardViewModel
+import com.wokant.luminostudy.features.guardian.progress.domain.GuardianGrade
+import com.wokant.luminostudy.features.guardian.progress.domain.GuardianPeriod
+import com.wokant.luminostudy.features.guardian.progress.domain.GuardianProgressData
+import com.wokant.luminostudy.features.guardian.progress.domain.GuardianProgressFeature
+import com.wokant.luminostudy.features.guardian.progress.domain.GuardianProgressRepository
+import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianGradesViewModel
+import com.wokant.luminostudy.features.guardian.progress.presentation.GuardianProgressUiState
 import com.wokant.luminostudy.network.ApiFailure
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -35,6 +44,68 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class GuardianChildSelectionScreenTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun gradesObserveSuspendedResponseForSelectedChild() {
+        val response = CompletableDeferred<GuardianProgressData>()
+        val started = CompletableDeferred<Unit>()
+        val child = GuardianChild("child-a", "Synthetic", "Child")
+        val selection = GuardianContextViewModel(object : GuardianContextRepository {
+            override suspend fun load(schoolId: String) = GuardianMobileContext("school-a", "Synthetic School", listOf(child))
+        })
+        val dashboard = GuardianDashboardViewModel(object : GuardianDashboardRepository {
+            override suspend fun load(schoolId: String, studentId: String) = GuardianMobileDashboard(
+                GuardianDashboardStudent("child-a", "Synthetic", "Child"),
+                GuardianDashboardEnrollment(
+                    GuardianDashboardAcademicYear("year-a", "Synthetic Year", true),
+                    GuardianDashboardClassroom("Synthetic Class", "8"),
+                ),
+                emptyList(),
+            )
+        })
+        val grades = GuardianGradesViewModel(object : GuardianProgressRepository {
+            override suspend fun load(
+                feature: GuardianProgressFeature, schoolId: String, studentId: String,
+                academicYearId: String, periodId: String?,
+            ): GuardianProgressData {
+                started.complete(Unit)
+                return response.await()
+            }
+        })
+        selection.load("guardian-a", "school-a")
+        compose.setContent {
+            GuardianChildSelectionScreen(
+                viewModel = selection, dashboardViewModel = dashboard, gradesViewModel = grades,
+                activeUserId = "guardian-a", activeSchoolId = "school-a",
+                onChangeInstitution = {}, onChangeRole = {}, onLogout = {}, onRetry = {},
+            )
+        }
+        compose.onNodeWithTag("guardian-child-child-a").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("guardianDashboard")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("guardianDashboard").performScrollToNode(hasTestTag("guardianOpenGrades"))
+        compose.onNodeWithTag("guardianOpenGrades").performClick()
+        compose.waitUntil(10_000) { started.isCompleted }
+        compose.runOnIdle {
+            response.complete(GuardianProgressData.Grades(
+                "child-a", "year-a", listOf(GuardianPeriod("period-a", "Synthetic Period")),
+                listOf(GuardianGrade("grade-a", "Synthetic Mathematics", "4.2", "5", "1", "period-a")),
+                emptyList(),
+            ))
+        }
+        compose.waitUntil(10_000) { grades.state.value is GuardianProgressUiState.Content }
+        compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasText("4.2 / 5")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("4.2 / 5").assertExists()
+        compose.runOnIdle {
+            assertEquals(GuardianProgressUiState.Hidden, grades.stateFor("guardian-b", "school-a", "child-a", "year-a"))
+            assertEquals(GuardianProgressUiState.Hidden, grades.stateFor("guardian-a", "school-b", "child-a", "year-a"))
+            assertEquals(GuardianProgressUiState.Hidden, grades.stateFor("guardian-a", "school-a", "child-b", "year-a"))
+            grades.clear()
+            dashboard.clear()
+            selection.clear()
+        }
+    }
 
     @Test
     fun dashboardObservesSuspendedResponseForSelectedChild() {
