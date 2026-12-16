@@ -334,4 +334,5 @@
     <string name="student_result_feedback">Feedback</string>
     <string name="student_result_no_feedback">No feedback</string>
     <string name="student_result_no_text">No text response available</string>
+    <string name="guardian_result_title">Task result</string>
 </resources>

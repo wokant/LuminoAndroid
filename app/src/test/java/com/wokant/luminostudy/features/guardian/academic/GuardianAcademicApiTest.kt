@@ -18,6 +18,39 @@ import javax.inject.Provider
 
 class GuardianAcademicApiTest {
     @Test
+    fun taskResultUsesSelectedChildAndMinimalGradeProjection() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(200).setBody(
+                """{"id":"task-a","title":"Synthetic task","subjectName":"Math","status":"GRADED","maxScore":"5","submission":{"status":"GRADED","grade":{"score":"4","feedback":"Synthetic feedback","updatedAt":"2026-12-01T00:00:00Z"}}}""",
+            ))
+            val result = RemoteGuardianContentRepository(api(server)).loadTaskResult("school-a", "child-a", "year-a", "task-a")
+            assertEquals("4", result.grade?.score)
+            assertEquals("Synthetic feedback", result.grade?.feedback)
+            val request = server.takeRequest()
+            assertEquals("/api/v1/guardian-portal/mobile/children/child-a/task-details/task-a?academicYearId=year-a", request.path)
+            assertEquals("school-a", request.getHeader("X-School-Id"))
+        }
+    }
+
+    @Test
+    fun taskResultRejectsMismatchedTaskAndForbiddenResponse() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(200).setBody(
+                """{"id":"other-task","title":"Synthetic task","subjectName":"Math","maxScore":"5","submission":null}""",
+            ))
+            server.enqueue(MockResponse().setResponseCode(403))
+            val repository = RemoteGuardianContentRepository(api(server))
+            org.junit.Assert.assertThrows(com.wokant.luminostudy.network.ApiFailure.InvalidResponse::class.java) {
+                runBlocking { repository.loadTaskResult("school-a", "child-a", "year-a", "task-a") }
+            }
+            org.junit.Assert.assertThrows(com.wokant.luminostudy.network.ApiFailure.Http::class.java) {
+                runBlocking { repository.loadTaskResult("school-a", "child-a", "year-a", "task-a") }
+            }
+            Unit
+        }
+    }
+
+    @Test
     fun tasksUseMinimizedChildScopedContract() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(200).setBody(

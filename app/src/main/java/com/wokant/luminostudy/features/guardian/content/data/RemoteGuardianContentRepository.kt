@@ -6,6 +6,16 @@ import com.wokant.luminostudy.network.ApiFailure
 import retrofit2.Response
 
 class RemoteGuardianContentRepository(private val api: GuardianAcademicApi) : GuardianContentRepository {
+    override suspend fun loadTaskResult(schoolId: String, studentId: String, academicYearId: String, taskId: String): GuardianTaskResult {
+        if (listOf(schoolId, studentId, academicYearId, taskId).any(String::isBlank)) throw ApiFailure.InvalidResponse
+        val response = api.taskResult(schoolId, studentId, taskId, academicYearId)
+        if (!response.isSuccessful) throw ApiFailure.Http(response.code(), null)
+        val body = response.body() ?: throw ApiFailure.InvalidResponse
+        if (body.id != taskId || body.title.isBlank() || body.subjectName.isBlank()) throw ApiFailure.InvalidResponse
+        return GuardianTaskResult(body.id, body.title, body.subjectName, body.maxScore,
+            body.submission?.grade?.let { GuardianTaskGrade(it.score, it.feedback) })
+    }
+
     override suspend fun load(feature: GuardianContentFeature, schoolId: String, studentId: String, academicYearId: String): GuardianContentData {
         if (listOf(schoolId, studentId, academicYearId).any(String::isBlank)) throw ApiFailure.InvalidResponse
         val result = when (feature) {

@@ -61,6 +61,7 @@ class GuardianSubjectDetailRepositoryTest {
         private val detailResponse: Response<GuardianSubjectDetailResponseDto>,
     ) : GuardianAcademicApi {
         override suspend fun tasks(schoolId: String, studentId: String, academicYearId: String) = error("Not used")
+        override suspend fun taskResult(schoolId: String, studentId: String, taskId: String, academicYearId: String) = error("Not used")
         override suspend fun news(schoolId: String, studentId: String, academicYearId: String) = error("Not used")
         override suspend fun events(schoolId: String, studentId: String, academicYearId: String) = error("Not used")
         override suspend fun grades(schoolId: String, studentId: String, academicYearId: String, periodId: String?) =

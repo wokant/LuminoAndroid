@@ -26,6 +26,9 @@ interface GuardianAcademicApi {
     @GET("guardian-portal/mobile/children/{studentId}/task-details")
     suspend fun tasks(@Header("X-School-Id") schoolId: String, @Path("studentId") studentId: String,
         @Query("academicYearId") academicYearId: String): Response<List<GuardianTaskDto>>
+    @GET("guardian-portal/mobile/children/{studentId}/task-details/{taskId}")
+    suspend fun taskResult(@Header("X-School-Id") schoolId: String, @Path("studentId") studentId: String,
+        @Path("taskId") taskId: String, @Query("academicYearId") academicYearId: String): Response<GuardianTaskResultDto>
     @GET("guardian-portal/mobile/children/{studentId}/news")
     suspend fun news(@Header("X-School-Id") schoolId: String, @Path("studentId") studentId: String,
         @Query("academicYearId") academicYearId: String): Response<GuardianContentDto<GuardianNewsDto>>
@@ -131,6 +134,8 @@ class ConfiguredGuardianAcademicApi(
     @Volatile private var delegate: GuardianAcademicApi? = null
 
     override suspend fun tasks(schoolId: String, studentId: String, academicYearId: String) = api().tasks(schoolId, studentId, academicYearId)
+    override suspend fun taskResult(schoolId: String, studentId: String, taskId: String, academicYearId: String) =
+        api().taskResult(schoolId, studentId, taskId, academicYearId)
     override suspend fun news(schoolId: String, studentId: String, academicYearId: String) = api().news(schoolId, studentId, academicYearId)
     override suspend fun events(schoolId: String, studentId: String, academicYearId: String) = api().events(schoolId, studentId, academicYearId)
     override suspend fun grades(schoolId: String, studentId: String, academicYearId: String, periodId: String?) =
@@ -223,5 +228,9 @@ class RemoteGuardianScheduleRepository(private val api: GuardianAcademicApi) : G
 
 @Serializable data class GuardianContentDto<T>(val studentId: String, val academicYearId: String, val items: List<T>)
 @Serializable data class GuardianTaskDto(val id: String, val title: String, val dueAt: String? = null, val subjectName: String, val status: String)
+@Serializable data class GuardianTaskResultDto(val id: String, val title: String, val subjectName: String, val maxScore: String,
+    val submission: GuardianTaskSubmissionDto? = null)
+@Serializable data class GuardianTaskSubmissionDto(val grade: GuardianTaskGradeDto? = null)
+@Serializable data class GuardianTaskGradeDto(val score: String, val feedback: String? = null)
 @Serializable data class GuardianNewsDto(val id: String, val title: String, val content: String, val publishedAt: String? = null)
 @Serializable data class GuardianEventDto(val id: String, val title: String, val description: String? = null, val startsAt: String, val endsAt: String, val location: String? = null)
