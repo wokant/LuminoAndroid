@@ -324,4 +324,12 @@
     <string name="student_submit_rejected">No se pudo guardar la entrega.</string>
     <string name="student_submit_uncertain">No se pudo confirmar la entrega. No vuelvas a enviarla.</string>
     <string name="student_submit_check">Consultar estado de entrega</string>
+    <string name="student_result_title">Entrega y resultados</string>
+    <string name="student_result_error">No se pudieron cargar los resultados.</string>
+    <string name="student_result_empty">No hay entrega registrada.</string>
+    <string name="student_result_answer">Respuesta enviada</string>
+    <string name="student_result_grade">Calificación</string>
+    <string name="student_result_feedback">Retroalimentación</string>
+    <string name="student_result_no_feedback">Sin retroalimentación</string>
+    <string name="student_result_no_text">Sin respuesta en texto</string>
 </resources>

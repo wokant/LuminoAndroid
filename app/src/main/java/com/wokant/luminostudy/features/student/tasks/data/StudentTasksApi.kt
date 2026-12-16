@@ -29,7 +29,15 @@ import javax.inject.Provider
 @Serializable data class StudentTaskSubmissionInput(val content: String)
 @Serializable data class StudentTaskSubmissionReceiptDto(val id: String, val status: String)
 
+@Serializable data class StudentTaskResultDto(val id: String, val status: String, val submission: Submission?) {
+    @Serializable data class Submission(val content: String?, val submittedAt: String, val grade: Grade?)
+    @Serializable data class Grade(val score: String, val feedback: String?)
+}
+
 interface StudentTasksApi {
+    @GET("student-portal/mobile/task-details/{id}/result")
+    suspend fun result(@Header("X-School-Id") schoolId: String, @Path("id") taskId: String,
+        @Query("academicYearId") yearId: String): Response<StudentTaskResultDto>
     @POST("student-portal/mobile/task-details/{id}/submissions")
     suspend fun submit(@Header("X-School-Id") schoolId: String, @Path("id") taskId: String,
         @Query("academicYearId") yearId: String, @Body input: StudentTaskSubmissionInput): Response<StudentTaskSubmissionReceiptDto>
@@ -50,6 +58,7 @@ class ConfiguredStudentTasksApi(private val baseUrl: String?, private val json: 
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType())).build()
             .create(StudentTasksApi::class.java).also { delegate = it }
     }
+    override suspend fun result(schoolId: String, taskId: String, yearId: String) = api().result(schoolId, taskId, yearId)
     override suspend fun submit(schoolId: String, taskId: String, yearId: String, input: StudentTaskSubmissionInput) =
         api().submit(schoolId, taskId, yearId, input)
     override suspend fun detail(schoolId: String, yearId: String, taskId: String) = api().detail(schoolId, taskId, yearId)
@@ -62,6 +71,15 @@ class RemoteStudentTasksRepository(private val api: StudentTasksApi) : StudentTa
     private fun <T> Response<T>.bodyOrThrow(): T {
         if (!isSuccessful) throw ApiFailure.Http(code(), null)
         return body() ?: throw ApiFailure.InvalidResponse
+    }
+    override suspend fun result(schoolId: String, yearId: String, taskId: String): StudentTaskResult {
+        if (schoolId.isBlank() || !validId(yearId) || !validId(taskId)) throw ApiFailure.InvalidResponse
+        val row = api.result(schoolId, taskId, yearId).bodyOrThrow()
+        if (!row.id.equals(taskId, ignoreCase = true)) throw ApiFailure.InvalidResponse
+        return StudentTaskResult(row.id, row.status, row.submission?.let { submission ->
+            StudentTaskResult.Submission(submission.content, submission.submittedAt,
+                submission.grade?.let { StudentTaskResult.Grade(it.score, it.feedback) })
+        })
     }
     override suspend fun submit(schoolId: String, yearId: String, taskId: String, content: String): StudentTaskSubmissionReceipt {
         if (schoolId.isBlank() || !validId(yearId) || !validId(taskId) || content.isBlank() || content.length > 10000)

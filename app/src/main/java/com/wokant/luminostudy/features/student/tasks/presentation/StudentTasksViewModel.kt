@@ -30,6 +30,12 @@ sealed interface StudentTaskDetailState {
     data class Content(val task: StudentTaskDetail) : StudentTaskDetailState
 }
 
+sealed interface StudentTaskResultState {
+    data object Loading : StudentTaskResultState
+    data object Error : StudentTaskResultState
+    data class Content(val result: StudentTaskResult) : StudentTaskResultState
+}
+
 enum class StudentSubmissionState { EDITING, SENDING, CHECKING, CONFIRMED, UNCERTAIN, REJECTED }
 data class StudentWriteKey(val user: String, val school: String, val year: String, val task: String)
 
@@ -51,6 +57,10 @@ class StudentTasksViewModel @Inject constructor(
     val detail = mutableDetail.asStateFlow()
     private val mutableSubmission = MutableStateFlow(StudentSubmissionState.EDITING)
     val submission = mutableSubmission.asStateFlow()
+    private val mutableResult = MutableStateFlow<StudentTaskResultState>(StudentTaskResultState.Loading)
+    val result = mutableResult.asStateFlow()
+    private var resultJob: Job? = null
+    private var resultRevision = 0L
     private var writeJob: Job? = null
     private var detailJob: Job? = null
     private var detailRevision = 0L
@@ -196,7 +206,30 @@ class StudentTasksViewModel @Inject constructor(
     private fun beforeDeadline(value: String?): Boolean = value == null ||
         runCatching { !java.time.Instant.parse(value).isBefore(java.time.Instant.now()) }.getOrDefault(false)
 
+    fun visibleResult(expected: StudentTasksScope, taskId: String): StudentTaskResultState =
+        if (scope == expected && detailId == taskId) mutableResult.value else StudentTaskResultState.Loading
+
+    fun loadResult(expected: StudentTasksScope, taskId: String) {
+        val year = mutableYear.value ?: return
+        if (scope != expected || detailId != taskId || connectivity.isKnownOffline()) return
+        resultJob?.cancel()
+        val token = ++resultRevision
+        mutableResult.value = StudentTaskResultState.Loading
+        resultJob = viewModelScope.launch {
+            try {
+                val result = repository.result(expected.schoolId, year, taskId)
+                if (token == resultRevision && scope == expected && detailId == taskId)
+                    mutableResult.value = StudentTaskResultState.Content(result)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { if (token == resultRevision) mutableResult.value = StudentTaskResultState.Error }
+        }
+    }
+
     fun clearDetail() {
+        resultJob?.cancel()
+        resultJob = null
+        resultRevision++
+        mutableResult.value = StudentTaskResultState.Loading
         writeJob?.cancel()
         writeJob = null
         mutableSubmission.value = StudentSubmissionState.EDITING
