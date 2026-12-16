@@ -312,4 +312,10 @@
     <string name="student_tasks_submitted">Entregada</string>
     <string name="student_tasks_graded">Calificada</string>
     <string name="student_tasks_unknown">Estado de tarea desconocido</string>
+    <string name="student_task_detail_back">Volver a tareas</string>
+    <string name="student_task_detail_due">Fecha de entrega</string>
+    <string name="student_task_detail_no_due">Sin fecha de entrega</string>
+    <string name="student_task_detail_instructions">Instrucciones</string>
+    <string name="student_task_detail_no_instructions">Sin instrucciones adicionales</string>
+    <string name="student_task_detail_period_closed">Periodo académico cerrado</string>
 </resources>

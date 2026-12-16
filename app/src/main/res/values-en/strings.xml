@@ -312,4 +312,10 @@
     <string name="student_tasks_submitted">Submitted</string>
     <string name="student_tasks_graded">Graded</string>
     <string name="student_tasks_unknown">Unknown task status</string>
+    <string name="student_task_detail_back">Back to tasks</string>
+    <string name="student_task_detail_due">Due date</string>
+    <string name="student_task_detail_no_due">No due date</string>
+    <string name="student_task_detail_instructions">Instructions</string>
+    <string name="student_task_detail_no_instructions">No additional instructions</string>
+    <string name="student_task_detail_period_closed">Academic period closed</string>
 </resources>
