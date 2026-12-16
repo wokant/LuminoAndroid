@@ -318,4 +318,10 @@
     <string name="student_task_detail_instructions">Instrucciones</string>
     <string name="student_task_detail_no_instructions">Sin instrucciones adicionales</string>
     <string name="student_task_detail_period_closed">Periodo académico cerrado</string>
+    <string name="student_submit_answer">Respuesta en texto</string>
+    <string name="student_submit_send">Enviar entrega</string>
+    <string name="student_submit_confirmed">Entrega registrada</string>
+    <string name="student_submit_rejected">No se pudo guardar la entrega.</string>
+    <string name="student_submit_uncertain">No se pudo confirmar la entrega. No vuelvas a enviarla.</string>
+    <string name="student_submit_check">Consultar estado de entrega</string>
 </resources>

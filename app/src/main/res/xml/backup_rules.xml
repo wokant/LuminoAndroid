@@ -10,4 +10,5 @@
     <exclude domain="sharedpref" path="lumino_secure_session.xml" />
     <exclude domain="sharedpref" path="lumino_pending_revocations.xml" />
     <exclude domain="sharedpref" path="lumino_mobile_context.xml" />
+        <exclude domain="sharedpref" path="student_task_pending_writes.xml" />
 </full-backup-content>

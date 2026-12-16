@@ -27,6 +27,7 @@ fun StudentTasksRoute(model: StudentTasksViewModel, context: MobileContext, user
     val scope = StudentTasksScope(userId, context.schoolId, networkRevision)
     var selectedTask by remember(scope, online) { mutableStateOf<String?>(null) }
     val detail by model.detail.collectAsState()
+    val submission by model.submission.collectAsState()
     LaunchedEffect(context, userId, networkRevision, online) { model.load(context, userId, online) }
     val taskId = selectedTask
     if (taskId != null) {
@@ -35,6 +36,9 @@ fun StudentTasksRoute(model: StudentTasksViewModel, context: MobileContext, user
         DisposableEffect(scope, taskId) { onDispose { model.clearDetail() } }
         StudentTaskDetailScreen(
             state = if (!online) StudentTaskDetailState.ConnectionRequired else if (model.visibleDetail(scope, taskId) == detail) detail else StudentTaskDetailState.Loading,
+            submission = submission,
+            onSubmit = { model.submit(it, scope, taskId, online) },
+            onCheck = { model.reconcile(scope, taskId, online) },
             onBack = { selectedTask = null },
             onRetry = { if (online) model.loadDetail(taskId, scope, true) else onRetryConnection() },
             modifier = modifier,
@@ -112,7 +116,11 @@ fun StudentTaskRow(task: StudentTaskSummary) {
 }
 
 @Composable
-fun StudentTaskDetailScreen(state: StudentTaskDetailState, onBack: () -> Unit, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+fun StudentTaskDetailScreen(state: StudentTaskDetailState, onBack: () -> Unit, onRetry: () -> Unit,
+    modifier: Modifier = Modifier, submission: StudentSubmissionState = StudentSubmissionState.EDITING,
+    onSubmit: (String) -> Unit = {}, onCheck: () -> Unit = {}) {
+    var answer by remember(state) { mutableStateOf("") }
+    LaunchedEffect(submission) { if (submission == StudentSubmissionState.CONFIRMED) answer = "" }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onBack) { Text(stringResource(R.string.student_task_detail_back)) }
         when (state) {
@@ -135,6 +143,25 @@ fun StudentTaskDetailScreen(state: StudentTaskDetailState, onBack: () -> Unit, o
                 Text(stringResource(R.string.student_task_detail_instructions), style = MaterialTheme.typography.titleMedium)
                 Text(task.description?.takeIf { it.isNotBlank() } ?: stringResource(R.string.student_task_detail_no_instructions))
                 if (task.periodClosed) Text(stringResource(R.string.student_task_detail_period_closed))
+                if ((task.status == "PENDING" && !task.periodClosed) ||
+                    submission in setOf(StudentSubmissionState.CONFIRMED, StudentSubmissionState.UNCERTAIN, StudentSubmissionState.CHECKING)) {
+                    when (submission) {
+                        StudentSubmissionState.EDITING, StudentSubmissionState.REJECTED -> {
+                            if (submission == StudentSubmissionState.REJECTED) Text(stringResource(R.string.student_submit_rejected))
+                            OutlinedTextField(answer, { if (it.length <= 10000) answer = it },
+                                label = { Text(stringResource(R.string.student_submit_answer)) }, modifier = Modifier.fillMaxWidth())
+                            Button(onClick = { onSubmit(answer) }, enabled = answer.isNotBlank()) {
+                                Text(stringResource(R.string.student_submit_send))
+                            }
+                        }
+                        StudentSubmissionState.SENDING, StudentSubmissionState.CHECKING -> CircularProgressIndicator()
+                        StudentSubmissionState.CONFIRMED -> Text(stringResource(R.string.student_submit_confirmed))
+                        StudentSubmissionState.UNCERTAIN -> {
+                            Text(stringResource(R.string.student_submit_uncertain))
+                            Button(onClick = onCheck) { Text(stringResource(R.string.student_submit_check)) }
+                        }
+                    }
+                }
             }
         }
     }
