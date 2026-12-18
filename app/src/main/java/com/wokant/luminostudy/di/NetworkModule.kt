@@ -240,6 +240,12 @@ object NetworkModule {
 
     @Provides
     @Singleton
+    fun guardianFinanceApi(@Named("apiBaseUrl") baseUrl: String?, json: Json,
+        @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): com.wokant.luminostudy.features.guardianfinance.GuardianFinanceApi =
+        com.wokant.luminostudy.features.guardianfinance.createGuardianFinanceApi(baseUrl, json, client)
+
+    @Provides
+    @Singleton
     fun publishedReportsApi(@Named("apiBaseUrl") baseUrl: String?, json: Json,
         @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): PublishedReportsApi =
         createPublishedReportsApi(baseUrl, json, client)

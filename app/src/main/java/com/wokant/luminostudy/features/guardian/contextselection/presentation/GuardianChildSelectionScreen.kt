@@ -1,6 +1,7 @@
 package com.wokant.luminostudy.features.guardian.contextselection.presentation
 
 import com.wokant.luminostudy.features.publishedreports.PublishedReportsRoute
+import com.wokant.luminostudy.features.guardianfinance.GuardianFinanceRoute
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -139,6 +140,8 @@ fun GuardianChildSelectionScreen(
                 }
             }
             when {
+                academicDestination == GuardianAcademicDestination.FINANCE ->
+                    GuardianFinanceRoute(activeUserId, activeSchoolId, child.studentId) { academicDestination = GuardianAcademicDestination.DASHBOARD }
                 academicDestination == GuardianAcademicDestination.REPORTS ->
                     PublishedReportsRoute(activeUserId, activeSchoolId, child.studentId,
                         onBack = { academicDestination = GuardianAcademicDestination.DASHBOARD })
@@ -227,6 +230,7 @@ fun GuardianChildSelectionScreen(
                     onOpenEvents = { academicDestination = GuardianAcademicDestination.EVENTS },
                     onOpenNotifications = { academicDestination = GuardianAcademicDestination.NOTIFICATIONS },
                     onOpenReports = { academicDestination = GuardianAcademicDestination.REPORTS },
+                    onOpenFinance = { academicDestination = GuardianAcademicDestination.FINANCE },
                 )
             }
         }
@@ -242,7 +246,7 @@ fun GuardianChildSelectionScreen(
     )
 }
 
-private enum class GuardianAcademicDestination { DASHBOARD, SUBJECTS, SUBJECT_DETAIL, SCHEDULE, GRADES, ATTENDANCE, PROGRESS, TASKS, NEWS, EVENTS, NOTIFICATIONS, REPORTS }
+private enum class GuardianAcademicDestination { DASHBOARD, SUBJECTS, SUBJECT_DETAIL, SCHEDULE, GRADES, ATTENDANCE, PROGRESS, TASKS, NEWS, EVENTS, NOTIFICATIONS, REPORTS, FINANCE }
 
 @Composable
 private fun GuardianContextLoadingContent() {
