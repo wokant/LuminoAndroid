@@ -38,6 +38,7 @@ fun GuardianDashboardScreen(
     onOpenNews: () -> Unit = {},
     onOpenEvents: () -> Unit = {},
     onOpenNotifications: () -> Unit = {},
+    onOpenReports: () -> Unit = {},
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(24.dp).testTag("guardianDashboard"),
@@ -51,6 +52,7 @@ fun GuardianDashboardScreen(
             }
         }
         if (state is GuardianDashboardUiState.Content) {
+            item { Button(onClick = onOpenReports, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.published_reports_title)) } }
             item { Button(onClick = onOpenSubjects, modifier = Modifier.fillMaxWidth().testTag("guardianOpenSubjects")) { Text(stringResource(R.string.guardian_open_subjects)) } }
             item { Button(onClick = onOpenNotifications, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.guardian_notifications_title)) } }
             item { Button(onClick = onOpenTasks, modifier = Modifier.fillMaxWidth().testTag("guardianOpenTasks")) { Text(stringResource(R.string.guardian_content_tasks)) } }

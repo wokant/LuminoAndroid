@@ -335,4 +335,15 @@
     <string name="student_result_no_feedback">No feedback</string>
     <string name="student_result_no_text">No text response available</string>
     <string name="guardian_result_title">Task result</string>
+    <string name="published_reports_title">Published reports</string>
+    <string name="published_reports_back">Back</string>
+    <string name="published_reports_retry">Retry</string>
+    <string name="published_reports_empty">No results available</string>
+    <string name="published_reports_version">Version</string>
+    <string name="published_reports_previous">Previous</string>
+    <string name="published_reports_next">Next</string>
+    <string name="published_reports_documents">Documents</string>
+    <string name="published_reports_error">Information could not be loaded.</string>
+    <string name="published_reports_open_pdf">Open private PDF</string>
+    <string name="published_reports_open_image">Open image</string>
 </resources>

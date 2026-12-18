@@ -1,5 +1,7 @@
 package com.wokant.luminostudy.features.guardian.contextselection.presentation
 
+import com.wokant.luminostudy.features.publishedreports.PublishedReportsRoute
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -137,6 +139,9 @@ fun GuardianChildSelectionScreen(
                 }
             }
             when {
+                academicDestination == GuardianAcademicDestination.REPORTS ->
+                    PublishedReportsRoute(activeUserId, activeSchoolId, child.studentId,
+                        onBack = { academicDestination = GuardianAcademicDestination.DASHBOARD })
                 academicDestination == GuardianAcademicDestination.NOTIFICATIONS && notificationsViewModel != null ->
                     GuardianNotificationsScreen(notificationsViewModel, activeUserId, activeSchoolId,
                         onBack = { notificationsViewModel.clear(); academicDestination = GuardianAcademicDestination.DASHBOARD })
@@ -221,6 +226,7 @@ fun GuardianChildSelectionScreen(
                     onOpenNews = { academicDestination = GuardianAcademicDestination.NEWS },
                     onOpenEvents = { academicDestination = GuardianAcademicDestination.EVENTS },
                     onOpenNotifications = { academicDestination = GuardianAcademicDestination.NOTIFICATIONS },
+                    onOpenReports = { academicDestination = GuardianAcademicDestination.REPORTS },
                 )
             }
         }
@@ -236,7 +242,7 @@ fun GuardianChildSelectionScreen(
     )
 }
 
-private enum class GuardianAcademicDestination { DASHBOARD, SUBJECTS, SUBJECT_DETAIL, SCHEDULE, GRADES, ATTENDANCE, PROGRESS, TASKS, NEWS, EVENTS, NOTIFICATIONS }
+private enum class GuardianAcademicDestination { DASHBOARD, SUBJECTS, SUBJECT_DETAIL, SCHEDULE, GRADES, ATTENDANCE, PROGRESS, TASKS, NEWS, EVENTS, NOTIFICATIONS, REPORTS }
 
 @Composable
 private fun GuardianContextLoadingContent() {

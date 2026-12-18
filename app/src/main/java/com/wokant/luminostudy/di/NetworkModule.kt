@@ -1,4 +1,11 @@
 package com.wokant.luminostudy.di
+
+import com.wokant.luminostudy.features.publishedreports.PrivateBinaryTransport
+
+import com.wokant.luminostudy.features.publishedreports.PublishedReportsApi
+import com.wokant.luminostudy.features.publishedreports.PublishedReportsRepository
+import com.wokant.luminostudy.features.publishedreports.RemotePublishedReportsRepository
+import com.wokant.luminostudy.features.publishedreports.createPublishedReportsApi
 import com.wokant.luminostudy.features.teacher.tasks.data.*
 import com.wokant.luminostudy.features.teacher.tasks.domain.TeacherTasksRepository
 
@@ -224,6 +231,21 @@ object NetworkModule {
     @Singleton
     fun guardianDashboardRepository(api: GuardianMobileDashboardApi): GuardianDashboardRepository =
         RemoteGuardianDashboardRepository(api)
+
+    @Provides
+    @Singleton
+    fun privateBinaryTransport(@Named("apiBaseUrl") baseUrl: String?,
+        @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): PrivateBinaryTransport =
+        PrivateBinaryTransport(baseUrl, client.get())
+
+    @Provides
+    @Singleton
+    fun publishedReportsApi(@Named("apiBaseUrl") baseUrl: String?, json: Json,
+        @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): PublishedReportsApi =
+        createPublishedReportsApi(baseUrl, json, client)
+
+    @Provides
+    fun publishedReportsRepository(remote: RemotePublishedReportsRepository): PublishedReportsRepository = remote
 
     @Provides
     @Singleton
