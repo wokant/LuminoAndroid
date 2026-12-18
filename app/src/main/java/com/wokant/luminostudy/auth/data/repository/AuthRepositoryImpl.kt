@@ -295,6 +295,7 @@ class AuthRepositoryImpl @Inject constructor(
         val me = try {
             sessionApi.me().requireBody()
         } catch (failure: IOException) {
+            ensureCurrent(operation)
             throw ApiFailure.Transport(failure)
         } catch (failure: Exception) {
             if (failure is kotlinx.serialization.SerializationException) throw ApiFailure.InvalidResponse

@@ -94,6 +94,59 @@ class SessionNetworkingTest {
     }
 
     @Test
+    fun delayedResponsesCannotRetryOrPublishUnderAnotherSession() {
+        for (status in listOf(200, 401)) {
+            val requestArrived = CountDownLatch(1)
+            val releaseResponse = CountDownLatch(1)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    requestArrived.countDown()
+                    check(releaseResponse.await(5, TimeUnit.SECONDS))
+                    return MockResponse().setResponseCode(status).setBody("synthetic")
+                }
+            }
+            tokenManager.install("access-a", "refresh-a")
+            val client = sessionClient()
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val before = server.requestCount
+                val response = executor.submit<Boolean> {
+                    try {
+                        client.newCall(Request.Builder().url(server.url("/api/v1/synthetic")).build())
+                            .execute().use { }
+                        false
+                    } catch (_: CancellationException) {
+                        true
+                    }
+                }
+                assertTrue(requestArrived.await(5, TimeUnit.SECONDS))
+                tokenManager.clearForLogout()
+                tokenManager.install("access-b", "refresh-b")
+                releaseResponse.countDown()
+                assertTrue("A late response must be discarded", response.get(5, TimeUnit.SECONDS))
+                assertEquals(before + 1, server.requestCount)
+                assertEquals("access-b", tokenManager.currentAccessToken())
+            } finally {
+                releaseResponse.countDown()
+                executor.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun staleUnauthorizedCannotRunOfflineDenialForNewIdentity() {
+        tokenManager.install("access-a", "refresh-a")
+        val previous = tokenManager.snapshot().generation
+        tokenManager.clearForLogout()
+        tokenManager.install("access-b", "refresh-b")
+        val durableDenials = AtomicInteger()
+        assertFalse(tokenManager.runIfGenerationCurrent(previous) { durableDenials.incrementAndGet() })
+        assertEquals(0, durableDenials.get())
+        assertTrue(tokenManager.runIfGenerationCurrent(tokenManager.snapshot().generation) { durableDenials.incrementAndGet() })
+        assertEquals(1, durableDenials.get())
+    }
+
+    @Test
     fun concurrentExpiredRequestsShareOneRefreshAndStoreRotatedToken() {
         tokenManager.install("old-access", "old-refresh")
         server.enqueue(refreshResponse("new-access", "new-refresh").setBodyDelay(200, TimeUnit.MILLISECONDS))
@@ -985,12 +1038,9 @@ class SessionNetworkingTest {
     }
 
     private fun sessionClient(baseClient: OkHttpClient = OkHttpClient()): OkHttpClient =
-        baseClient.newBuilder().retryOnConnectionFailure(false).addInterceptor { chain ->
-            val access = tokenManager.currentAccessToken()
-            val request = if (access == null) chain.request() else chain.request().newBuilder()
-                .header("Authorization", "Bearer $access").build()
-            chain.proceed(request)
-        }.authenticator(com.wokant.luminostudy.network.SessionAuthenticator(tokenManager)).build()
+        baseClient.newBuilder().retryOnConnectionFailure(false)
+            .addInterceptor(AuthTokenInterceptor(tokenManager))
+            .authenticator(SessionAuthenticator(tokenManager)).build()
 
     private fun refreshResponse(access: String, refresh: String): MockResponse = MockResponse()
         .setResponseCode(200)
