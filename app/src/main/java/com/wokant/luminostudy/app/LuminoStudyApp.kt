@@ -45,6 +45,7 @@ import com.wokant.luminostudy.features.teacher.dashboard.presentation.TeacherDas
 import com.wokant.luminostudy.features.teacher.contextselection.presentation.TeacherContextViewModel
 import com.wokant.luminostudy.features.teacher.contextselection.presentation.TeacherContextRoute
 import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianContextViewModel
+import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianContentInsets
 import com.wokant.luminostudy.features.guardian.contextselection.presentation.GuardianChildSelectionScreen
 import com.wokant.luminostudy.features.guardian.dashboard.presentation.GuardianDashboardViewModel
 import com.wokant.luminostudy.features.guardian.subjects.presentation.GuardianSubjectsViewModel
@@ -223,27 +224,29 @@ fun LuminoStudyApp(
                     MobileContextLoadingScreen()
                     LaunchedEffect(portal.context, institution) { contextViewModel.changeInstitution() }
                 } else if (portal.context.role == MobileRole.GUARDIAN && guardianContextViewModel != null && guardianDashboardViewModel != null) {
-                    GuardianChildSelectionScreen(
-                        viewModel = guardianContextViewModel,
-                        dashboardViewModel = guardianDashboardViewModel,
-                        subjectsViewModel = guardianSubjectsViewModel,
-                        subjectDetailViewModel = guardianSubjectDetailViewModel,
-                        scheduleViewModel = guardianScheduleViewModel,
-                        gradesViewModel = guardianGradesViewModel,
-                        attendanceViewModel = guardianAttendanceViewModel,
-                        progressViewModel = guardianProgressViewModel,
-                        tasksViewModel = guardianTasksViewModel,
-                        newsViewModel = guardianNewsViewModel,
-                        eventsViewModel = guardianEventsViewModel,
-                        notificationsViewModel = guardianNotificationsViewModel,
-                        activeUserId = portal.user.id,
-                        activeSchoolId = portal.context.schoolId,
-                        institutionName = institution.schoolName,
-                        onChangeInstitution = contextViewModel::changeInstitution,
-                        onChangeRole = contextViewModel::changeRole,
-                        onLogout = loginViewModel::logout,
-                        onRetry = { guardianContextViewModel.load(portal.user.id, portal.context.schoolId) },
-                    )
+                    GuardianContentInsets {
+                        GuardianChildSelectionScreen(
+                            viewModel = guardianContextViewModel,
+                            dashboardViewModel = guardianDashboardViewModel,
+                            subjectsViewModel = guardianSubjectsViewModel,
+                            subjectDetailViewModel = guardianSubjectDetailViewModel,
+                            scheduleViewModel = guardianScheduleViewModel,
+                            gradesViewModel = guardianGradesViewModel,
+                            attendanceViewModel = guardianAttendanceViewModel,
+                            progressViewModel = guardianProgressViewModel,
+                            tasksViewModel = guardianTasksViewModel,
+                            newsViewModel = guardianNewsViewModel,
+                            eventsViewModel = guardianEventsViewModel,
+                            notificationsViewModel = guardianNotificationsViewModel,
+                            activeUserId = portal.user.id,
+                            activeSchoolId = portal.context.schoolId,
+                            institutionName = institution.schoolName,
+                            onChangeInstitution = contextViewModel::changeInstitution,
+                            onChangeRole = contextViewModel::changeRole,
+                            onLogout = loginViewModel::logout,
+                            onRetry = { guardianContextViewModel.load(portal.user.id, portal.context.schoolId) },
+                        )
+                    }
                 } else if (portal.context.role == MobileRole.TEACHER && teacherContextViewModel != null && teacherDashboardViewModel != null && teacherAcademicViewModel != null && teacherGradesViewModel != null && teacherTasksViewModel != null && teacherAttendanceViewModel != null) {
                     TeacherContextRoute(
                         viewModel = teacherContextViewModel,
