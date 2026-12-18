@@ -346,4 +346,16 @@
     <string name="published_reports_error">Information could not be loaded.</string>
     <string name="published_reports_open_pdf">Open private PDF</string>
     <string name="published_reports_open_image">Open image</string>
+    <string name="guardian_finance_title">Finances</string>
+    <string name="finance_back">Back</string>
+    <string name="finance_retry">Retry</string>
+    <string name="finance_year">Year</string>
+    <string name="finance_obligations">Obligations</string>
+    <string name="finance_paid">Paid</string>
+    <string name="finance_balance">Balance</string>
+    <string name="finance_overdue">Overdue</string>
+    <string name="finance_payments">Payments</string>
+    <string name="finance_all">All</string>
+    <string name="finance_empty">No results</string>
+    <string name="finance_summary_unavailable">Currency summary unavailable</string>
 </resources>

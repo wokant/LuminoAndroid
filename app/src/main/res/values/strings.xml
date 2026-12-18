@@ -346,4 +346,16 @@
     <string name="published_reports_error">No se pudo cargar la información.</string>
     <string name="published_reports_open_pdf">Abrir PDF privado</string>
     <string name="published_reports_open_image">Abrir imagen</string>
+    <string name="guardian_finance_title">Finanzas</string>
+    <string name="finance_back">Volver</string>
+    <string name="finance_retry">Reintentar</string>
+    <string name="finance_year">Año</string>
+    <string name="finance_obligations">Obligaciones</string>
+    <string name="finance_paid">Pagado</string>
+    <string name="finance_balance">Saldo</string>
+    <string name="finance_overdue">Vencido</string>
+    <string name="finance_payments">Pagos</string>
+    <string name="finance_all">Todos</string>
+    <string name="finance_empty">Sin resultados</string>
+    <string name="finance_summary_unavailable">No se pudo calcular el resumen por moneda</string>
 </resources>
