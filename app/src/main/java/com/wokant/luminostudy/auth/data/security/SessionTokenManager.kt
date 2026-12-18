@@ -31,6 +31,13 @@ class SessionTokenManager @Inject constructor(
         sessionGeneration == expectedGeneration
     }
 
+    /** Serializes a session-bound side effect with identity installation and logout. */
+    fun runIfGenerationCurrent(expectedGeneration: Long, action: () -> Unit): Boolean = synchronized(lock) {
+        if (sessionGeneration != expectedGeneration) return@synchronized false
+        action()
+        true
+    }
+
     fun install(access: String, refresh: String) = synchronized(lock) {
         require(access.isNotBlank() && refresh.isNotBlank())
         refreshTokenStore.write(refresh)
