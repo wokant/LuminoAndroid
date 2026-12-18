@@ -50,11 +50,18 @@ fun TeacherContextRoute(
     LaunchedEffect(userId, schoolId) { viewModel.load(userId, schoolId) }
     val scopedState = if (observed == TeacherContextUiState.Hidden) observed else viewModel.stateFor(userId, schoolId)
     var page by remember(userId, schoolId) { mutableStateOf<TeacherAcademicPage?>(null) }
+    var messages by remember(userId, schoolId) { mutableStateOf(false) }
     var tasks by remember(userId, schoolId) { mutableStateOf(false) }
     var grades by remember(userId, schoolId) { mutableStateOf(false) }
     var attendance by remember(userId, schoolId) { mutableStateOf(false) }
     val selected = (scopedState as? TeacherContextUiState.Content)?.let { content ->
         content.assignments.firstOrNull { it.id == content.selectedId }
+    }
+    if (messages && selected != null) {
+        com.wokant.luminostudy.features.messaging.MessagingRoute(
+            com.wokant.luminostudy.features.messaging.MessagingRole.TEACHER, userId, schoolId
+        ) { messages = false }
+        return
     }
     if (tasks && selected != null) {
         TeacherTasksRoute(tasksViewModel, TeacherTasksScope(userId, schoolId, selected.id, "$userId|$schoolId|${selected.id}"),
@@ -94,6 +101,7 @@ fun TeacherContextRoute(
         onTasks = { tasks = true },
         onGrades = { grades = true },
         onAttendance = { attendance = true },
+        onMessages = { messages = true },
         institutionName = institutionName,
         onSelect = viewModel::select,
         onChangeAssignment = viewModel::clearSelection,
@@ -112,6 +120,7 @@ fun TeacherContextSelectionScreen(
     onTasks: () -> Unit = {},
     onGrades: () -> Unit = {},
     onAttendance: () -> Unit = {},
+    onMessages: () -> Unit = {},
     institutionName: String,
     onSelect: (String) -> Unit,
     onChangeAssignment: () -> Unit,
@@ -150,6 +159,7 @@ fun TeacherContextSelectionScreen(
                             onTasks = onTasks,
                             onGrades = onGrades,
                             onAttendance = onAttendance,
+                            onMessages = onMessages,
                             modifier = Modifier.weight(1f),
                         )
                     }

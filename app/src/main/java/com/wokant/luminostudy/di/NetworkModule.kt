@@ -155,29 +155,6 @@ object NetworkModule {
         @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): TeacherGradesApi =
         ConfiguredTeacherGradesApi(baseUrl, json, academicWriteClient(client))
 
-    private fun academicWriteClient(client: javax.inject.Provider<OkHttpClient>): javax.inject.Provider<OkHttpClient> =
-        javax.inject.Provider {
-            // Academic writes must not be replayed by the session authenticator.
-            val session = client.get()
-            session.newBuilder().authenticator { route, response ->
-                if (response.request.method in setOf("GET", "HEAD")) session.authenticator.authenticate(route, response) else null
-            }
-                .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false)
-                .addInterceptor { chain ->
-                    val request = chain.request()
-                    val body = request.body
-                    if (request.method !in setOf("POST", "PATCH") || body == null) chain.proceed(request)
-                    else {
-                        val once = object : okhttp3.RequestBody() {
-                            override fun contentType() = body.contentType()
-                            override fun contentLength() = body.contentLength()
-                            override fun isOneShot() = true
-                            override fun writeTo(sink: okio.BufferedSink) = body.writeTo(sink)
-                        }
-                        chain.proceed(request.newBuilder().method(request.method, once).build())
-                    }
-                }.build()
-        }
 
     @Provides
     @Singleton
@@ -240,6 +217,12 @@ object NetworkModule {
 
     @Provides
     @Singleton
+    fun messagingApi(@Named("apiBaseUrl") baseUrl: String?, json: Json,
+        @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): com.wokant.luminostudy.features.messaging.MessagingApi =
+        com.wokant.luminostudy.features.messaging.createMessagingApi(baseUrl, json, client)
+
+    @Provides
+    @Singleton
     fun guardianFinanceApi(@Named("apiBaseUrl") baseUrl: String?, json: Json,
         @Named("sessionHttp") client: javax.inject.Provider<OkHttpClient>): com.wokant.luminostudy.features.guardianfinance.GuardianFinanceApi =
         com.wokant.luminostudy.features.guardianfinance.createGuardianFinanceApi(baseUrl, json, client)
@@ -291,3 +274,27 @@ object NetworkModule {
     fun guardianScheduleRepository(api: GuardianAcademicApi): GuardianScheduleRepository =
         RemoteGuardianScheduleRepository(api)
 }
+
+internal fun academicWriteClient(client: javax.inject.Provider<OkHttpClient>): javax.inject.Provider<OkHttpClient> =
+    javax.inject.Provider {
+        // Academic writes must not be replayed by the session authenticator.
+        val session = client.get()
+        session.newBuilder().authenticator { route, response ->
+            if (response.request.method in setOf("GET", "HEAD")) session.authenticator.authenticate(route, response) else null
+        }
+            .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false)
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val body = request.body
+                if (request.method !in setOf("POST", "PATCH") || body == null) chain.proceed(request)
+                else {
+                    val once = object : okhttp3.RequestBody() {
+                        override fun contentType() = body.contentType()
+                        override fun contentLength() = body.contentLength()
+                        override fun isOneShot() = true
+                        override fun writeTo(sink: okio.BufferedSink) = body.writeTo(sink)
+                    }
+                    chain.proceed(request.newBuilder().method(request.method, once).build())
+                }
+            }.build()
+    }

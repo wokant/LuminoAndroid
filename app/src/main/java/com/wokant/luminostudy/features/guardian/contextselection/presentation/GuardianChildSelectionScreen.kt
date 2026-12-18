@@ -140,6 +140,10 @@ fun GuardianChildSelectionScreen(
                 }
             }
             when {
+                academicDestination == GuardianAcademicDestination.MESSAGES ->
+                    com.wokant.luminostudy.features.messaging.MessagingRoute(
+                        com.wokant.luminostudy.features.messaging.MessagingRole.GUARDIAN, activeUserId, activeSchoolId, child.studentId
+                    ) { academicDestination = GuardianAcademicDestination.DASHBOARD }
                 academicDestination == GuardianAcademicDestination.FINANCE ->
                     GuardianFinanceRoute(activeUserId, activeSchoolId, child.studentId) { academicDestination = GuardianAcademicDestination.DASHBOARD }
                 academicDestination == GuardianAcademicDestination.REPORTS ->
@@ -231,6 +235,7 @@ fun GuardianChildSelectionScreen(
                     onOpenNotifications = { academicDestination = GuardianAcademicDestination.NOTIFICATIONS },
                     onOpenReports = { academicDestination = GuardianAcademicDestination.REPORTS },
                     onOpenFinance = { academicDestination = GuardianAcademicDestination.FINANCE },
+                    onOpenMessages = { academicDestination = GuardianAcademicDestination.MESSAGES },
                 )
             }
         }
@@ -246,7 +251,7 @@ fun GuardianChildSelectionScreen(
     )
 }
 
-private enum class GuardianAcademicDestination { DASHBOARD, SUBJECTS, SUBJECT_DETAIL, SCHEDULE, GRADES, ATTENDANCE, PROGRESS, TASKS, NEWS, EVENTS, NOTIFICATIONS, REPORTS, FINANCE }
+private enum class GuardianAcademicDestination { DASHBOARD, SUBJECTS, SUBJECT_DETAIL, SCHEDULE, GRADES, ATTENDANCE, PROGRESS, TASKS, NEWS, EVENTS, NOTIFICATIONS, REPORTS, FINANCE, MESSAGES }
 
 @Composable
 private fun GuardianContextLoadingContent() {

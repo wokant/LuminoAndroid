@@ -65,6 +65,11 @@ internal fun StudentPortalDestinationContent(
 ) {
     val studentViewModel = viewModel?.takeIf { context.role == MobileRole.STUDENT }
     when {
+        context.role == MobileRole.STUDENT && destination.title == R.string.nav_messages -> {
+            if (offlineVerificationRequired) Text(stringResource(R.string.connection_required_message))
+            else com.wokant.luminostudy.features.messaging.MessagingRoute(
+                com.wokant.luminostudy.features.messaging.MessagingRole.STUDENT, user.id, context.schoolId)
+        }
         context.role == MobileRole.STUDENT && destination.title == MobilePortalNavigation.tasks.title && tasksViewModel != null -> {
             StudentTasksRoute(tasksViewModel, context, user.id, networkRevision, !offlineVerificationRequired, onRetryConnection, modifier)
         }

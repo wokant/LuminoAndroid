@@ -358,4 +358,16 @@
     <string name="finance_all">All</string>
     <string name="finance_empty">No results</string>
     <string name="finance_summary_unavailable">Currency summary unavailable</string>
+    <string name="messaging_failed">Request could not be completed</string>
+    <string name="messaging_uncertain">Check the conversation before sending or creating again.</string>
+    <string name="messaging_you">You</string>
+    <string name="messaging_received">Received</string>
+    <string name="messaging_text">Message</string>
+    <string name="messaging_send">Send</string>
+    <string name="messaging_archive">Archive or unarchive</string>
+    <string name="messaging_subject">Optional subject</string>
+    <string name="messaging_new">New conversation</string>
+    <string name="messaging_empty">No conversations</string>
+    <string name="messaging_more">More</string>
+    <string name="messaging_back">Back</string>
 </resources>

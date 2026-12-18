@@ -358,4 +358,16 @@
     <string name="finance_all">Todos</string>
     <string name="finance_empty">Sin resultados</string>
     <string name="finance_summary_unavailable">No se pudo calcular el resumen por moneda</string>
+    <string name="messaging_failed">No se pudo completar la solicitud</string>
+    <string name="messaging_uncertain">Comprueba la conversación antes de volver a enviar o crear.</string>
+    <string name="messaging_you">Tú</string>
+    <string name="messaging_received">Recibido</string>
+    <string name="messaging_text">Mensaje</string>
+    <string name="messaging_send">Enviar</string>
+    <string name="messaging_archive">Archivar o desarchivar</string>
+    <string name="messaging_subject">Asunto opcional</string>
+    <string name="messaging_new">Nueva conversación</string>
+    <string name="messaging_empty">Sin conversaciones</string>
+    <string name="messaging_more">Más</string>
+    <string name="messaging_back">Volver</string>
 </resources>
