@@ -1,5 +1,7 @@
 package com.wokant.luminostudy.auth.presentation
 
+import com.wokant.luminostudy.features.publishedreports.StudentPublishedReportsEntry
+
 import com.wokant.luminostudy.designsystem.components.ContextGlyph
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -118,14 +120,16 @@ internal fun StudentPortalDestinationContent(
         }
         studentViewModel != null && destination.title == MobilePortalNavigation.grades.title && gradesViewModel != null -> {
             val state by gradesViewModel.state.collectAsState()
-            StudentGradesScreen(
-                state = state,
-                selectionScopeKey = "${user.id}:${context.schoolId}:${context.role.name}",
-                onPeriodSelected = { gradesViewModel.load(context, it, user.id) },
-                onRetry = { gradesViewModel.load(context, it, user.id) },
-                modifier = modifier,
-                onRefresh = { gradesViewModel.load(context, it, user.id) },
-            )
+            StudentPublishedReportsEntry(user.id, context.schoolId) {
+                StudentGradesScreen(
+                    state = state,
+                    selectionScopeKey = "${user.id}:${context.schoolId}:${context.role.name}",
+                    onPeriodSelected = { gradesViewModel.load(context, it, user.id) },
+                    onRetry = { gradesViewModel.load(context, it, user.id) },
+                    modifier = modifier,
+                    onRefresh = { gradesViewModel.load(context, it, user.id) },
+                )
+            }
         }
         studentViewModel != null && destination.title == MobilePortalNavigation.attendance.title && attendanceViewModel != null -> {
             val state by attendanceViewModel.state.collectAsState()
@@ -180,14 +184,16 @@ internal fun StudentPortalDestinationContent(
         }
         studentViewModel != null && destination.title == MobilePortalNavigation.grades.title -> {
             val state by studentViewModel.gradesState.collectAsState()
-            StudentGradesScreen(
-                state = state,
-                selectionScopeKey = "${user.id}:${context.schoolId}:${context.role.name}",
-                onPeriodSelected = { studentViewModel.loadGrades(context, it, user.id) },
-                onRetry = { studentViewModel.loadGrades(context, it, user.id) },
-                modifier = modifier,
-                onRefresh = { studentViewModel.loadGrades(context, it, user.id) },
-            )
+            StudentPublishedReportsEntry(user.id, context.schoolId) {
+                StudentGradesScreen(
+                    state = state,
+                    selectionScopeKey = "${user.id}:${context.schoolId}:${context.role.name}",
+                    onPeriodSelected = { studentViewModel.loadGrades(context, it, user.id) },
+                    onRetry = { studentViewModel.loadGrades(context, it, user.id) },
+                    modifier = modifier,
+                    onRefresh = { studentViewModel.loadGrades(context, it, user.id) },
+                )
+            }
         }
         studentViewModel != null && destination.title == MobilePortalNavigation.attendance.title -> {
             val state by studentViewModel.attendanceState.collectAsState()

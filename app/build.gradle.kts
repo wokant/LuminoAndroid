@@ -45,6 +45,8 @@ val devQaTaskAllowlist = setOf(
     "connectedDevQaAndroidTest",
 )
 val devQaTestClassAllowlist = setOf(
+    "com.wokant.luminostudy.features.publishedreports.PrivatePdfProxyTest#proxySupportsSeekRenderAndRelease",
+    "com.wokant.luminostudy.features.publishedreports.PrivatePdfProxyTest#invalidPdfReleasesBuffer",
     "com.wokant.luminostudy.Mob23ContextScreensTest#teacherUsesShortTabLabelAndFullGradesScreenTitle",
     "com.wokant.luminostudy.Mob23ContextScreensTest#portalContextActionsAreGroupedInAccessibleMenuAndConfirmLogoutAll",
     "com.wokant.luminostudy.studentdashboard.StudentDashboardScreenTest#loadingEmptyAndErrorStatesAreVisibleAndErrorCanRetry",
