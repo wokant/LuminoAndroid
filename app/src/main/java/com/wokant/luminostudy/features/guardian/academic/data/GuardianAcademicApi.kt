@@ -77,6 +77,8 @@ data class GuardianSubjectDto(
     val subjectId: String,
     val name: String,
     val code: String? = null,
+    val iconKey: String? = null,
+    val colorKey: String? = null,
 )
 
 @Serializable
@@ -103,6 +105,8 @@ data class GuardianSubjectDetailResponseDto(
     val name: String,
     val code: String? = null,
     val schedule: List<GuardianSubjectDetailScheduleDto> = emptyList(),
+    val iconKey: String? = null,
+    val colorKey: String? = null,
 )
 
 @Serializable
@@ -117,7 +121,7 @@ data class GuardianScheduleItemDto(
 )
 
 @Serializable
-data class GuardianScheduleSubjectDto(val name: String)
+data class GuardianScheduleSubjectDto(val name: String, val iconKey: String? = null, val colorKey: String? = null)
 
 @Serializable
 data class GuardianScheduleResponseDto(
@@ -177,7 +181,7 @@ class RemoteGuardianSubjectsRepository(private val api: GuardianAcademicApi) : G
                 it.assignmentId.isBlank() || it.subjectId.isBlank() || it.name.isBlank()
             }
         ) throw ApiFailure.InvalidResponse
-        return body.items.map { GuardianSubject(it.assignmentId, it.subjectId, it.name, it.code) }
+        return body.items.map { GuardianSubject(it.assignmentId, it.subjectId, it.name, it.code, it.iconKey, it.colorKey) }
     }
 
     override suspend fun loadDetail(schoolId: String, studentId: String, assignmentId: String, academicYearId: String): GuardianSubjectDetail {
@@ -207,7 +211,7 @@ class RemoteGuardianScheduleRepository(private val api: GuardianAcademicApi) : G
             }
         ) throw ApiFailure.InvalidResponse
         return body.items.map {
-            GuardianScheduleEntry(it.id, it.assignmentId, it.dayOfWeek, it.startsAt, it.endsAt, it.room, it.subject.name)
+            GuardianScheduleEntry(it.id, it.assignmentId, it.dayOfWeek, it.startsAt, it.endsAt, it.room, it.subject.name, it.subject.iconKey, it.subject.colorKey)
         }
     }
 }

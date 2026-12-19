@@ -1,4 +1,5 @@
 package com.wokant.luminostudy.features.student.schedule.presentation
+import com.wokant.luminostudy.features.academic.presentation.SubjectVisualBadge
 import com.wokant.luminostudy.features.contextselection.presentation.ConnectionRequiredScreen
 import com.wokant.luminostudy.features.student.shared.presentation.OfflineSnapshotStatusLabel
 import com.wokant.luminostudy.features.student.shared.presentation.StudentDashboardFormatting
@@ -147,7 +148,8 @@ private fun ScheduleEntryCard(entry: DashboardScheduleItem, locale: Locale, inde
                 ),
                 style = MaterialTheme.typography.labelLarge
             )
-            Text(entry.subject, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+            SubjectVisualBadge(entry.iconKey, entry.colorKey)
+                            Text(entry.subject, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
             if (entry.classroom.isNotEmpty()) Text(entry.classroom, style = MaterialTheme.typography.bodyMedium)
             if (entry.teacherName.isNotEmpty()) Text(stringResource(R.string.schedule_teacher, entry.teacherName), style = MaterialTheme.typography.bodyMedium)
             entry.room?.takeIf(String::isNotBlank)?.let {

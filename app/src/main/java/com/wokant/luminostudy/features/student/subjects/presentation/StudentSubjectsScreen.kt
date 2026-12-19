@@ -1,4 +1,5 @@
 package com.wokant.luminostudy.features.student.subjects.presentation
+import com.wokant.luminostudy.features.academic.presentation.SubjectVisualBadge
 import com.wokant.luminostudy.features.contextselection.presentation.ConnectionRequiredScreen
 import com.wokant.luminostudy.features.student.shared.presentation.OfflineSnapshotStatusLabel
 import com.wokant.luminostudy.features.student.shared.presentation.StudentDashboardFormatting
@@ -103,6 +104,7 @@ private fun SubjectList(
                         shape = MaterialTheme.shapes.large
                     ) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            SubjectVisualBadge(subject.iconKey, subject.colorKey)
                             Text(subject.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
                             if (subject.classroom.isNotEmpty() || subject.teacherName.isNotEmpty()) {
                                 val classTeacher = if (subject.teacherName.isEmpty()) subject.classroom

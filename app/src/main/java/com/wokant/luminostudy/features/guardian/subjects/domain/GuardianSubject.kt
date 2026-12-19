@@ -5,6 +5,8 @@ data class GuardianSubject(
     val subjectId: String,
     val name: String,
     val code: String?,
+    val iconKey: String? = null,
+    val colorKey: String? = null,
 )
 
 data class GuardianSubjectSchedule(

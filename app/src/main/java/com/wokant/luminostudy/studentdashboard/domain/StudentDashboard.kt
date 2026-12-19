@@ -16,7 +16,7 @@ data class StudentDashboard(
 )
 
 data class DashboardEnrollment(val academicYear: String, val classroom: String)
-data class DashboardSubject(val id: String, val assignmentId: String, val name: String, val classroom: String, val teacherName: String)
+data class DashboardSubject(val id: String, val assignmentId: String, val name: String, val classroom: String, val teacherName: String, val iconKey: String? = null, val colorKey: String? = null)
 data class StudentSubjectDetail(
     val name: String,
     val code: String?,
@@ -33,7 +33,8 @@ data class StudentSubjectScheduleEntry(val dayOfWeek: Int, val startsAt: String,
 data class StudentSubjectTask(val title: String, val dueAt: String?, val maxScore: String)
 data class DashboardScheduleItem(
     val dayOfWeek: Int, val startsAt: String, val endsAt: String, val subject: String,
-    val classroom: String, val teacherName: String, val room: String?
+    val classroom: String, val teacherName: String, val room: String?,
+    val iconKey: String? = null, val colorKey: String? = null
 )
 data class DashboardTask(
     val id: String, val title: String, val description: String?, val dueAt: String?,
