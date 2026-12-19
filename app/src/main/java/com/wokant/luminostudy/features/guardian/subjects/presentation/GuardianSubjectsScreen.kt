@@ -1,5 +1,6 @@
 package com.wokant.luminostudy.features.guardian.subjects.presentation
 
+import com.wokant.luminostudy.features.academic.presentation.SubjectVisualBadge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,7 +57,8 @@ fun GuardianSubjectsScreen(
             is GuardianSubjectsUiState.Content -> items(state.items, key = GuardianSubject::assignmentId) { subject ->
                 Card(Modifier.fillMaxWidth().clickable { onOpenSubject(subject) }.testTag("guardianSubject-${subject.assignmentId}")) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(subject.name, style = MaterialTheme.typography.titleMedium)
+                        SubjectVisualBadge(subject.iconKey, subject.colorKey)
+                            Text(subject.name, style = MaterialTheme.typography.titleMedium)
                         subject.code?.takeIf(String::isNotBlank)?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }

@@ -24,7 +24,8 @@ import javax.inject.Provider
     val id: String, val dayOfWeek: Int, val startsAt: String, val endsAt: String, val room: String? = null,
     val teachingAssignment: TeacherAssignmentIdDto,
 )
-@Serializable data class TeacherAssignmentIdDto(val id: String)
+@Serializable data class TeacherAssignmentIdDto(val id: String, val subject: TeacherScheduleSubjectDto? = null)
+@Serializable data class TeacherScheduleSubjectDto(val name: String, val iconKey: String? = null, val colorKey: String? = null)
 
 interface TeacherAcademicApi {
     @GET("teacher-portal/mobile/assignments/{id}/students")
@@ -64,7 +65,7 @@ class RemoteTeacherAcademicRepository(private val api: TeacherAcademicApi) : Tea
         val rows = api.schedule(schoolId, yearId).requireBody().filter { it.teachingAssignment.id == assignmentId }
         if (rows.map { it.id }.distinct().size != rows.size ||
             rows.any { it.id.isBlank() || it.dayOfWeek !in 1..7 || it.startsAt.isBlank() || it.endsAt.isBlank() }) throw ApiFailure.InvalidResponse
-        return rows.map { TeacherScheduleEntry(it.id, it.dayOfWeek, it.startsAt, it.endsAt, it.room) }
+        return rows.map { TeacherScheduleEntry(it.id, it.dayOfWeek, it.startsAt, it.endsAt, it.room, it.teachingAssignment.subject?.iconKey, it.teachingAssignment.subject?.colorKey) }
     }
 
     private fun isUuid(value: String) = runCatching { java.util.UUID.fromString(value).toString().equals(value, ignoreCase = true) }.getOrDefault(false)

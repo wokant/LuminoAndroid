@@ -1,5 +1,6 @@
 package com.wokant.luminostudy.features.guardian.schedule.presentation
 
+import com.wokant.luminostudy.features.academic.presentation.SubjectVisualBadge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,7 +57,8 @@ fun GuardianScheduleScreen(state: GuardianScheduleUiState, onBack: () -> Unit, o
                 val locale = StudentDashboardFormatting.localeFor(LocalConfiguration.current.locales[0])
                 Card(Modifier.fillMaxWidth().testTag("guardianSchedule-${entry.id}")) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(entry.subjectName, style = MaterialTheme.typography.titleMedium)
+                        SubjectVisualBadge(entry.iconKey, entry.colorKey)
+                            Text(entry.subjectName, style = MaterialTheme.typography.titleMedium)
                         Text(
                             "${dayName(entry.dayOfWeek, locale)} · " +
                                 "${StudentDashboardFormatting.timeOrDateTime(entry.startsAt, locale)}–" +

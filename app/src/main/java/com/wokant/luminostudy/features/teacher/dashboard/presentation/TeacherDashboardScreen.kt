@@ -1,5 +1,6 @@
 package com.wokant.luminostudy.features.teacher.dashboard.presentation
 
+import com.wokant.luminostudy.features.academic.presentation.SubjectVisualBadge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -59,7 +60,9 @@ fun TeacherDashboardScreen(
             item(key = subjectId) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(assignments.first().subject.name, style = MaterialTheme.typography.titleMedium)
+                        val subject = assignments.first().subject
+                        SubjectVisualBadge(subject.iconKey, subject.colorKey)
+                        Text(subject.name, style = MaterialTheme.typography.titleMedium)
                         assignments.forEach { assignment ->
                             Button(onClick = { onSelect(assignment.id) }) {
                                 Text(assignment.classroom.name + " · " + assignment.academicYear.name)
