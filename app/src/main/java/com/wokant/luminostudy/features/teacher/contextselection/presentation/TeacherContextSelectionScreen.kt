@@ -1,5 +1,6 @@
 package com.wokant.luminostudy.features.teacher.contextselection.presentation
 
+import com.wokant.luminostudy.features.academic.presentation.SubjectVisualBadge
 import com.wokant.luminostudy.features.teacher.tasks.presentation.TeacherTasksViewModel
 import com.wokant.luminostudy.features.teacher.tasks.presentation.TeacherTasksScope
 import com.wokant.luminostudy.features.teacher.tasks.presentation.TeacherTasksRoute
@@ -170,7 +171,8 @@ fun TeacherContextSelectionScreen(
                             Card(onClick = { onSelect(assignment.id) },
                                 modifier = Modifier.fillMaxWidth().testTag("teacher-assignment-${assignment.id}")) {
                                 Column(Modifier.padding(16.dp)) {
-                                    Text(assignment.subject.name, style = MaterialTheme.typography.titleMedium)
+                                    SubjectVisualBadge(assignment.subject.iconKey, assignment.subject.colorKey)
+                            Text(assignment.subject.name, style = MaterialTheme.typography.titleMedium)
                                     Text("${assignment.classroom.name} · ${assignment.academicYear.name}")
                                 }
                             }

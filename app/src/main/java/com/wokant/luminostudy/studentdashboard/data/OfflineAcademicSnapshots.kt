@@ -34,6 +34,8 @@ internal data class CachedSubject(
     val classroom: CachedClassroom,
     val classroomId: String,
     val academicYear: CachedAcademicYear,
+    val iconKey: String? = null,
+    val colorKey: String? = null,
 )
 
 @Serializable
@@ -59,7 +61,7 @@ internal data class CachedScheduleEntry(
 internal data class CachedTeachingAssignment(val id: String, val subject: CachedScheduleSubject)
 
 @Serializable
-internal data class CachedScheduleSubject(val id: String, val name: String)
+internal data class CachedScheduleSubject(val id: String, val name: String, val iconKey: String? = null, val colorKey: String? = null)
 
 @Serializable
 internal data class CachedGrades(
@@ -132,6 +134,8 @@ internal data class CachedAttendanceSummary(
 
 internal object OfflineAcademicSnapshotCodec {
     private val json = Json { ignoreUnknownKeys = false; isLenient = false }
+    private fun visualIcon(value: String?) = value?.takeIf { it in setOf("book-open", "calculator", "flask", "globe", "music", "palette", "code", "dumbbell", "leaf") }
+    private fun visualColor(value: String?) = value?.takeIf { it in setOf("slate", "blue", "teal", "violet", "amber", "rose", "green") }
     private val canonicalUuid = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
     private val backendCivilTime = Regex("^1970-01-01T([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9])\\.000Z$")
     private val forbiddenCodePoints = setOf(0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069)
@@ -151,6 +155,7 @@ internal object OfflineAcademicSnapshotCodec {
                 ),
                 classroomId = uuid(item.classroomId),
                 academicYear = CachedAcademicYear(uuid(item.academicYear.id), bounded(item.academicYear.name, 30)),
+                iconKey = visualIcon(item.iconKey), colorKey = visualColor(item.colorKey),
             )
         })).toByteArray(Charsets.UTF_8)
 
@@ -162,6 +167,7 @@ internal object OfflineAcademicSnapshotCodec {
                 name = it.name,
                 classroom = it.classroom.name,
                 teacherName = "",
+                iconKey = visualIcon(it.iconKey), colorKey = visualColor(it.colorKey),
             )
         }
 
@@ -175,7 +181,8 @@ internal object OfflineAcademicSnapshotCodec {
                 room = item.room?.let { bounded(it, 80) },
                 teachingAssignment = CachedTeachingAssignment(
                     id = uuid(item.teachingAssignment.id),
-                    subject = CachedScheduleSubject(uuid(item.teachingAssignment.subject.id), bounded(item.teachingAssignment.subject.name, 120)),
+                    subject = CachedScheduleSubject(uuid(item.teachingAssignment.subject.id), bounded(item.teachingAssignment.subject.name, 120),
+                        visualIcon(item.teachingAssignment.subject.iconKey), visualColor(item.teachingAssignment.subject.colorKey)),
                 ),
             )
         })).toByteArray(Charsets.UTF_8)
@@ -190,6 +197,7 @@ internal object OfflineAcademicSnapshotCodec {
                 classroom = "",
                 teacherName = "",
                 room = it.room,
+                iconKey = visualIcon(it.teachingAssignment.subject.iconKey), colorKey = visualColor(it.teachingAssignment.subject.colorKey),
             )
         }
 

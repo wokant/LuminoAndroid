@@ -8,6 +8,8 @@ data class GuardianScheduleEntry(
     val endsAt: String,
     val room: String?,
     val subjectName: String,
+    val iconKey: String? = null,
+    val colorKey: String? = null,
 )
 
 interface GuardianScheduleRepository {

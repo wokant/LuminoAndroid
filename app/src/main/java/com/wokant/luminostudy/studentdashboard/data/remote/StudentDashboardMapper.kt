@@ -53,7 +53,8 @@ internal fun ApiStudentDashboardSubjectDto.toDomain() = DashboardSubject(
     assignmentId = assignmentId,
     name = name,
     classroom = classroom.name,
-    teacherName = "${teacher.firstName} ${teacher.lastName}".trim()
+    teacherName = "${teacher.firstName} ${teacher.lastName}".trim(),
+    iconKey = iconKey, colorKey = colorKey
 )
 
 internal fun ApiStudentSubjectResponseDto.toDomain() = DashboardSubject(
@@ -61,7 +62,8 @@ internal fun ApiStudentSubjectResponseDto.toDomain() = DashboardSubject(
     assignmentId = assignmentId,
     name = name,
     classroom = classroom.name,
-    teacherName = "${teacher.firstName} ${teacher.lastName}".trim()
+    teacherName = "${teacher.firstName} ${teacher.lastName}".trim(),
+    iconKey = iconKey, colorKey = colorKey
 )
 
 internal fun ApiStudentScheduleDto.toScheduleDomain() = DashboardScheduleItem(
@@ -71,7 +73,8 @@ internal fun ApiStudentScheduleDto.toScheduleDomain() = DashboardScheduleItem(
     subject = teachingAssignment.subject.name,
     classroom = classroom.name,
     teacherName = "${teachingAssignment.teacher.user.firstName} ${teachingAssignment.teacher.user.lastName}".trim(),
-    room = room
+    room = room,
+    iconKey = teachingAssignment.subject.iconKey, colorKey = teachingAssignment.subject.colorKey
 )
 
 internal fun ApiStudentSubjectDetailDto.toDomain() = com.wokant.luminostudy.studentdashboard.domain.StudentSubjectDetail(
