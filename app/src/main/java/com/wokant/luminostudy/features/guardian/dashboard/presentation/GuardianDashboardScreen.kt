@@ -117,6 +117,17 @@ private fun GuardianDashboardSummary(state: GuardianDashboardUiState.Content) {
     val dashboard = state.dashboard
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         GuardianStudentCard(dashboard.student.displayName)
+        if (dashboard.subjects.isNotEmpty()) {
+            Text(stringResource(R.string.guardian_subjects_title), style = MaterialTheme.typography.titleMedium)
+            dashboard.subjects.forEach { Text(it.name, style = MaterialTheme.typography.bodyMedium) }
+        }
+        if (dashboard.news.isNotEmpty()) {
+            Text(stringResource(R.string.guardian_content_news), style = MaterialTheme.typography.titleMedium)
+            dashboard.news.forEach {
+                Text(it.title, style = MaterialTheme.typography.titleSmall)
+                Text(it.content, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
         dashboard.enrollment?.let { enrollment ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

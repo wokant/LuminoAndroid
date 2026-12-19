@@ -46,19 +46,26 @@ fun TeacherDashboardScreen(
             }
         }
         item {
+            Button(onClick = { onOpen(TeacherAcademicPage.SCHEDULE) }) { Text(stringResource(R.string.teacher_schedule)) }
             Button(onClick = { onOpen(TeacherAcademicPage.STUDENTS) }) { Text(stringResource(R.string.teacher_students)) }
             Button(onClick = onMessages) { Text(stringResource(R.string.nav_messages)) }
             Button(onClick = onAttendance) { Text(stringResource(R.string.teacher_attendance)) }
             Button(onClick = onTasks) { Text(stringResource(R.string.teacher_tasks_title)) }
             Button(onClick = onGrades) { Text(stringResource(R.string.teacher_grades)) }
-            Button(onClick = { onOpen(TeacherAcademicPage.SCHEDULE) }) { Text(stringResource(R.string.teacher_schedule)) }
         }
         item { Text(stringResource(R.string.teacher_courses), style = MaterialTheme.typography.titleLarge) }
-        items(content.assignments, key = { it.id }) { assignment ->
-            Card(onClick = { onSelect(assignment.id) }, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(assignment.subject.name, style = MaterialTheme.typography.titleMedium)
-                    Text(assignment.classroom.name)
+        val groups = content.assignments.groupBy { it.subject.id }
+        groups.forEach { (subjectId, assignments) ->
+            item(key = subjectId) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(assignments.first().subject.name, style = MaterialTheme.typography.titleMedium)
+                        assignments.forEach { assignment ->
+                            Button(onClick = { onSelect(assignment.id) }) {
+                                Text(assignment.classroom.name + " · " + assignment.academicYear.name)
+                            }
+                        }
+                    }
                 }
             }
         }

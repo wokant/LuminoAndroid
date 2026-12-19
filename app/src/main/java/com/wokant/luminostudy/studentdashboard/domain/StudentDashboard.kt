@@ -2,6 +2,8 @@ package com.wokant.luminostudy.studentdashboard.domain
 
 import com.wokant.luminostudy.offline.OfflineSnapshotDisplayAuthorization
 
+data class DashboardNews(val id: String, val title: String, val content: String, val publishedAt: String?)
+
 data class StudentDashboard(
     val studentName: String,
     val enrollments: List<DashboardEnrollment>,
@@ -10,6 +12,7 @@ data class StudentDashboard(
     val tasks: List<DashboardTask>,
     val events: List<DashboardEvent>,
     val gradeSummaries: List<DashboardGradeSummary>,
+    val news: List<DashboardNews> = emptyList(),
     val grades: List<DashboardGrade> = emptyList(),
     val isPartialOfflineSnapshot: Boolean = false,
     val offlineSnapshotStatus: AcademicSnapshotStatus = AcademicSnapshotStatus(),

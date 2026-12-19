@@ -36,7 +36,11 @@ data class ApiStudentClassroomDto(
 )
 
 @Serializable
+data class ApiDashboardNewsDto(val id: String, val title: String, val content: String, val publishedAt: String? = null)
+
+@Serializable
 data class ApiStudentDashboardResponseDto(
+    val news: List<ApiDashboardNewsDto> = emptyList(),
     val student: ApiStudentProfileDto,
     val enrollments: List<ApiStudentEnrollmentDto>,
     val subjects: List<ApiStudentDashboardSubjectDto>,
