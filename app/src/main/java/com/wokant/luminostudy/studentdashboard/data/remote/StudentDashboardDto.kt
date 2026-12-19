@@ -76,7 +76,9 @@ data class ApiStudentDashboardSubjectDto(
     val classroom: ApiStudentClassroomDto,
     val classroomId: String,
     val teacher: ApiStudentTeacherUserDto,
-    val academicYear: ApiStudentAcademicYearDto
+    val academicYear: ApiStudentAcademicYearDto,
+    val iconKey: String? = null,
+    val colorKey: String? = null,
 )
 
 @Serializable
@@ -88,7 +90,9 @@ data class ApiStudentSubjectResponseDto(
     val classroom: ApiStudentSubjectClassroomDto,
     val classroomId: String,
     val teacher: ApiStudentTeacherUserDto,
-    val academicYear: ApiStudentAcademicYearNameDto
+    val academicYear: ApiStudentAcademicYearNameDto,
+    val iconKey: String? = null,
+    val colorKey: String? = null,
 )
 
 @Serializable
@@ -269,7 +273,9 @@ data class ApiStudentScheduleDto(
 @Serializable
 data class ApiStudentScheduleSubjectDto(
     val id: String,
-    val name: String
+    val name: String,
+    val iconKey: String? = null,
+    val colorKey: String? = null,
 )
 
 @Serializable
@@ -288,7 +294,9 @@ data class ApiStudentSchoolDto(
 data class ApiStudentSubjectDto(
     val id: String,
     val name: String,
-    val code: String?
+    val code: String?,
+    val iconKey: String? = null,
+    val colorKey: String? = null,
 )
 
 @Serializable

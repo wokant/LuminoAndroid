@@ -22,7 +22,7 @@ interface TeacherContextApi {
 }
 
 @Serializable
-data class TeacherReferenceDto(val id: String, val name: String)
+data class TeacherReferenceDto(val id: String, val name: String, val iconKey: String? = null, val colorKey: String? = null)
 
 @Serializable
 data class TeacherAssignmentDto(
@@ -69,5 +69,5 @@ class RemoteTeacherContextRepository(private val api: TeacherContextApi) : Teach
         }
     }
 
-    private fun TeacherReferenceDto.toDomain() = TeacherReference(id, name)
+    private fun TeacherReferenceDto.toDomain() = TeacherReference(id, name, iconKey, colorKey)
 }

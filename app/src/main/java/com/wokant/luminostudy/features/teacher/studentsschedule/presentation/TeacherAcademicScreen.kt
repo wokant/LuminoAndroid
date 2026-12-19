@@ -1,5 +1,6 @@
 package com.wokant.luminostudy.features.teacher.studentsschedule.presentation
 
+import com.wokant.luminostudy.features.academic.presentation.SubjectVisualBadge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -59,7 +60,8 @@ fun TeacherAcademicScreen(state: TeacherAcademicState, page: TeacherAcademicPage
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp)) {
                                 Text(runCatching { java.time.DayOfWeek.of(entry.day).getDisplayName(java.time.format.TextStyle.FULL, locale) }.getOrDefault(stringResource(R.string.teacher_day_number, entry.day)))
-                                Text("${displayTime(entry.startsAt, locale)} – ${displayTime(entry.endsAt, locale)}")
+                                SubjectVisualBadge(entry.iconKey, entry.colorKey)
+                            Text("${displayTime(entry.startsAt, locale)} – ${displayTime(entry.endsAt, locale)}")
                                 entry.room?.let { Text(it) }
                             }
                         }
