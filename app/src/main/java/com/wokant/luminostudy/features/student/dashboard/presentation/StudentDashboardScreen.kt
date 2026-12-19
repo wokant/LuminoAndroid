@@ -3,6 +3,10 @@ import com.wokant.luminostudy.features.student.shared.presentation.OfflineSnapsh
 import com.wokant.luminostudy.features.student.shared.presentation.StudentDashboardFormatting
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -192,16 +196,29 @@ private fun DashboardContent(
                         Text(institutionName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                item(key = "enrollments") {
-                    DashboardSection(stringResource(R.string.dashboard_section_enrollment), "student-dashboard-section-enrollment") {
-                        DashboardList(dashboard.enrollments.map { "${it.classroom} · ${it.academicYear}" }, R.string.dashboard_no_enrollments)
-                    }
-                }
                 item(key = "subjects") {
                     DashboardSection(stringResource(R.string.dashboard_section_subjects), "student-dashboard-section-subjects") {
-                        DashboardItems(dashboard.subjects, R.string.dashboard_no_subjects) { subject ->
-                            Text(subject.name, style = MaterialTheme.typography.bodyLarge)
-                            Text(stringResource(R.string.dashboard_class_teacher, subject.classroom, subject.teacherName), style = MaterialTheme.typography.bodySmall)
+                        if (dashboard.subjects.isEmpty()) {
+                            EmptySection(R.string.dashboard_no_subjects)
+                        } else {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                dashboard.subjects.forEach { subject ->
+                                    Card(Modifier.width(180.dp)) {
+                                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(subject.name, style = MaterialTheme.typography.titleSmall)
+                                            Text(stringResource(R.string.dashboard_class_teacher, subject.classroom, subject.teacherName), style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (dashboard.news.isNotEmpty()) item(key = "news") {
+                    DashboardSection(stringResource(R.string.nav_news), "student-dashboard-section-news") {
+                        dashboard.news.forEach { item ->
+                            Text(item.title, style = MaterialTheme.typography.titleSmall)
+                            Text(item.content, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }

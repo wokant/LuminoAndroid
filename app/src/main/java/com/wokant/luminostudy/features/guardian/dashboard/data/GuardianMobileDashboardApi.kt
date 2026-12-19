@@ -34,7 +34,15 @@ data class GuardianMobileDashboardDto(
     val student: GuardianDashboardStudentDto,
     val enrollment: GuardianDashboardEnrollmentDto? = null,
     val summary: List<GuardianDashboardPeriodSummaryDto> = emptyList(),
+    val subjects: List<GuardianDashboardSubjectDto> = emptyList(),
+    val news: List<GuardianDashboardNewsDto> = emptyList(),
 )
+
+@Serializable
+data class GuardianDashboardSubjectDto(val assignmentId: String, val name: String, val subjectId: String, val code: String? = null)
+
+@Serializable
+data class GuardianDashboardNewsDto(val id: String, val title: String, val content: String, val publishedAt: String? = null)
 
 @Serializable
 data class GuardianDashboardStudentDto(val studentId: String, val firstName: String, val lastName: String)
@@ -85,6 +93,8 @@ class RemoteGuardianDashboardRepository(private val api: GuardianMobileDashboard
             dto.summary.any { it.periodId.isBlank() || it.period.isBlank() }
         ) throw ApiFailure.InvalidResponse
         return GuardianMobileDashboard(
+            subjects = dto.subjects.map { com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardSubject(it.assignmentId, it.name) },
+            news = dto.news.map { com.wokant.luminostudy.features.guardian.dashboard.domain.GuardianDashboardNews(it.id, it.title, it.content) },
             student = GuardianDashboardStudent(dto.student.studentId, dto.student.firstName, dto.student.lastName),
             enrollment = dto.enrollment?.let {
                 GuardianDashboardEnrollment(

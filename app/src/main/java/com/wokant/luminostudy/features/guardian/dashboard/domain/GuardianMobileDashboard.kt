@@ -4,6 +4,8 @@ data class GuardianMobileDashboard(
     val student: GuardianDashboardStudent,
     val enrollment: GuardianDashboardEnrollment?,
     val summary: List<GuardianDashboardPeriodSummary>,
+    val subjects: List<GuardianDashboardSubject> = emptyList(),
+    val news: List<GuardianDashboardNews> = emptyList(),
 )
 
 data class GuardianDashboardStudent(
@@ -39,3 +41,6 @@ data class GuardianDashboardPeriodSummary(
 interface GuardianDashboardRepository {
     suspend fun load(schoolId: String, studentId: String): GuardianMobileDashboard
 }
+
+data class GuardianDashboardSubject(val assignmentId: String, val name: String)
+data class GuardianDashboardNews(val id: String, val title: String, val content: String)

@@ -43,6 +43,7 @@ import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianSc
 import com.wokant.luminostudy.features.guardian.schedule.presentation.GuardianScheduleUiState
 import com.wokant.luminostudy.features.guardian.notifications.presentation.GuardianNotificationsViewModel
 import com.wokant.luminostudy.features.guardian.notifications.presentation.GuardianNotificationsScreen
+import com.wokant.luminostudy.features.guardian.content.presentation.GuardianContentUiState
 import com.wokant.luminostudy.features.guardian.content.presentation.GuardianTasksViewModel
 import com.wokant.luminostudy.features.guardian.content.presentation.GuardianNewsViewModel
 import com.wokant.luminostudy.features.guardian.content.presentation.GuardianEventsViewModel
@@ -118,6 +119,10 @@ fun GuardianChildSelectionScreen(
             val academicYearId = (currentDashboardState as? GuardianDashboardUiState.Content)
                 ?.dashboard?.enrollment?.academicYear?.id
             LaunchedEffect(academicDestination, activeUserId, activeSchoolId, child.studentId, academicYearId, periodId) {
+                if (academicDestination == GuardianAcademicDestination.DASHBOARD && academicYearId != null) {
+                    tasksViewModel?.load(activeUserId, activeSchoolId, child.studentId, academicYearId)
+                    eventsViewModel?.load(activeUserId, activeSchoolId, child.studentId, academicYearId)
+                }
                 if (contentModel != null && academicYearId != null) {
                     contentModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId)
                 }
@@ -203,7 +208,20 @@ fun GuardianChildSelectionScreen(
                         onRetry = { if (academicYearId != null) scheduleViewModel.load(activeUserId, activeSchoolId, child.studentId, academicYearId) },
                     )
                 }
-                else -> GuardianDashboardScreen(
+                else -> {
+                    val taskSnapshot = tasksViewModel?.state?.collectAsState()?.value
+                    val eventSnapshot = eventsViewModel?.state?.collectAsState()?.value
+                    val tasks = if (academicYearId != null && tasksViewModel != null)
+                        tasksViewModel.stateFor(activeUserId, activeSchoolId, child.studentId, academicYearId)
+                            .takeIf { it == taskSnapshot } ?: GuardianContentUiState.Hidden
+                        else GuardianContentUiState.Hidden
+                    val events = if (academicYearId != null && eventsViewModel != null)
+                        eventsViewModel.stateFor(activeUserId, activeSchoolId, child.studentId, academicYearId)
+                            .takeIf { it == eventSnapshot } ?: GuardianContentUiState.Hidden
+                        else GuardianContentUiState.Hidden
+                    GuardianDashboardScreen(
+                    tasksState = tasks,
+                    eventsState = events,
                     institutionName = institutionName,
                     state = currentDashboardState,
                     onChangeChild = {
@@ -237,6 +255,7 @@ fun GuardianChildSelectionScreen(
                     onOpenFinance = { academicDestination = GuardianAcademicDestination.FINANCE },
                     onOpenMessages = { academicDestination = GuardianAcademicDestination.MESSAGES },
                 )
+                }
             }
         }
         return

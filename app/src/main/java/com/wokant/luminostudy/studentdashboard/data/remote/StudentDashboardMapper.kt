@@ -17,6 +17,7 @@ import com.wokant.luminostudy.studentdashboard.domain.StudentGradeSummary
 import com.wokant.luminostudy.studentdashboard.domain.StudentGrades
 
 internal fun ApiStudentDashboardResponseDto.toDomain() = StudentDashboard(
+    news = news.map { com.wokant.luminostudy.studentdashboard.domain.DashboardNews(it.id, it.title, it.content, it.publishedAt) },
     studentName = listOf(student.firstName, student.lastName).filter(String::isNotBlank).joinToString(" "),
     enrollments = enrollments.map { DashboardEnrollment(it.academicYear.name, it.classroom.name) },
     subjects = subjects.map {

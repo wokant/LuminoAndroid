@@ -19,6 +19,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.wokant.luminostudy.R
+import com.wokant.luminostudy.features.guardian.content.domain.GuardianContentData
+import com.wokant.luminostudy.features.guardian.content.presentation.GuardianContentUiState
 
 @Composable
 fun GuardianDashboardScreen(
@@ -41,6 +43,8 @@ fun GuardianDashboardScreen(
     onOpenReports: () -> Unit = {},
     onOpenFinance: () -> Unit = {},
     onOpenMessages: () -> Unit = {},
+    tasksState: GuardianContentUiState = GuardianContentUiState.Hidden,
+    eventsState: GuardianContentUiState = GuardianContentUiState.Hidden,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(24.dp).testTag("guardianDashboard"),
@@ -50,7 +54,7 @@ fun GuardianDashboardScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(stringResource(R.string.guardian_dashboard_title), style = MaterialTheme.typography.headlineSmall)
                 Text(institutionName, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                GuardianDashboardContent(state)
+                GuardianDashboardContent(state, tasksState, eventsState)
             }
         }
         if (state is GuardianDashboardUiState.Content) {
@@ -88,13 +92,13 @@ fun GuardianDashboardScreen(
 }
 
 @Composable
-private fun GuardianDashboardContent(state: GuardianDashboardUiState) {
+private fun GuardianDashboardContent(state: GuardianDashboardUiState, tasksState: GuardianContentUiState, eventsState: GuardianContentUiState) {
     when (state) {
         GuardianDashboardUiState.Hidden, GuardianDashboardUiState.Loading -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             CircularProgressIndicator()
             Text(stringResource(R.string.guardian_dashboard_loading), modifier = Modifier.testTag("guardianDashboardLoading"))
         }
-        is GuardianDashboardUiState.Content -> GuardianDashboardSummary(state)
+        is GuardianDashboardUiState.Content -> GuardianDashboardSummary(state, tasksState, eventsState)
         is GuardianDashboardUiState.Empty -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             GuardianStudentCard(state.dashboard.student.displayName)
             Text(stringResource(R.string.guardian_dashboard_empty), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("guardianDashboardEmpty"))
@@ -113,10 +117,43 @@ private fun GuardianDashboardContent(state: GuardianDashboardUiState) {
 }
 
 @Composable
-private fun GuardianDashboardSummary(state: GuardianDashboardUiState.Content) {
+private fun GuardianDashboardSummary(state: GuardianDashboardUiState.Content, tasksState: GuardianContentUiState, eventsState: GuardianContentUiState) {
     val dashboard = state.dashboard
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         GuardianStudentCard(dashboard.student.displayName)
+        if (dashboard.subjects.isNotEmpty()) {
+            Text(stringResource(R.string.guardian_subjects_title), style = MaterialTheme.typography.titleMedium)
+            dashboard.subjects.forEach { Text(it.name, style = MaterialTheme.typography.bodyMedium) }
+        }
+        if (dashboard.news.isNotEmpty()) {
+            Text(stringResource(R.string.guardian_content_news), style = MaterialTheme.typography.titleMedium)
+            dashboard.news.forEach {
+                Text(it.title, style = MaterialTheme.typography.titleSmall)
+                Text(it.content, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        if (dashboard.enrollment != null) {
+            Text(stringResource(R.string.guardian_content_tasks), style = MaterialTheme.typography.titleMedium)
+            when (tasksState) {
+                is GuardianContentUiState.Content -> (tasksState.data as? GuardianContentData.Tasks)?.items?.take(3)?.forEach {
+                    Text(it.title, style = MaterialTheme.typography.titleSmall)
+                    Text(it.subjectName, style = MaterialTheme.typography.bodySmall)
+                }
+                GuardianContentUiState.Empty -> Text(stringResource(R.string.guardian_content_empty))
+                GuardianContentUiState.Hidden, GuardianContentUiState.Loading -> CircularProgressIndicator()
+                else -> Text(stringResource(R.string.guardian_dashboard_error_message))
+            }
+            Text(stringResource(R.string.guardian_content_events), style = MaterialTheme.typography.titleMedium)
+            when (eventsState) {
+                is GuardianContentUiState.Content -> (eventsState.data as? GuardianContentData.Events)?.items?.take(3)?.forEach {
+                    Text(it.title, style = MaterialTheme.typography.titleSmall)
+                    Text(it.startsAt, style = MaterialTheme.typography.bodySmall)
+                }
+                GuardianContentUiState.Empty -> Text(stringResource(R.string.guardian_content_empty))
+                GuardianContentUiState.Hidden, GuardianContentUiState.Loading -> CircularProgressIndicator()
+                else -> Text(stringResource(R.string.guardian_dashboard_error_message))
+            }
+        }
         dashboard.enrollment?.let { enrollment ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

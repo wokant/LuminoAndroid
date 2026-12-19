@@ -48,6 +48,28 @@ class GuardianContentViewModelTest {
         assertEquals(GuardianContentUiState.Hidden, model.state.value)
     }
 
+    @Test fun eventSummaryRejectsPreviousChildAndYear() = runTest(dispatcher) {
+        val pending = mapOf("a" to CompletableDeferred<GuardianContentData>(), "b" to CompletableDeferred<GuardianContentData>())
+        val model = GuardianEventsViewModel(object : GuardianContentRepository {
+            override suspend fun load(feature: GuardianContentFeature, schoolId: String, studentId: String,
+                academicYearId: String): GuardianContentData =
+                withContext(NonCancellable) { pending.getValue(studentId).await() }
+        })
+        model.load("guardian", "school", "a", "old")
+        runCurrent()
+        model.load("guardian", "school", "b", "current")
+        val current = GuardianContentData.Events("b", "current", listOf(GuardianEvent("event-b", "Synthetic B", null, "2026-01-01", "2026-01-02", null)))
+        pending.getValue("b").complete(current)
+        advanceUntilIdle()
+        pending.getValue("a").complete(GuardianContentData.Events("a", "old", emptyList()))
+        advanceUntilIdle()
+        assertEquals(GuardianContentUiState.Content(current), model.stateFor("guardian", "school", "b", "current"))
+        assertEquals(GuardianContentUiState.Hidden, model.stateFor("guardian", "school", "a", "old"))
+        assertEquals(GuardianContentUiState.Hidden, model.stateFor("guardian", "school", "b", "old"))
+        model.clear()
+        assertEquals(GuardianContentUiState.Hidden, model.state.value)
+    }
+
     @Test fun mismatchedResponseFailsClosed() = runTest(dispatcher) {
         val model = GuardianNewsViewModel(object : GuardianContentRepository {
             override suspend fun load(feature: GuardianContentFeature, schoolId: String, studentId: String,
