@@ -44,6 +44,36 @@ class OfflineAcademicSnapshotCodecTest {
     }
 
     @Test
+    fun subjectAndScheduleSnapshotsRoundTripSupportedVisualKeysAndDiscardUnknownKeys() {
+        val visualKeys = listOf(
+            "monitor" to "yellow",
+            "monitor" to "indigo",
+            "leaf" to "green",
+            "unknown-icon" to "unknown-color",
+            null to null,
+        )
+        visualKeys.forEach { (iconKey, colorKey) ->
+            val subject = subject().copy(iconKey = iconKey, colorKey = colorKey)
+            val subjectPayload = OfflineAcademicSnapshotCodec.encodeSubjects(listOf(subject))
+            val restoredSubject = OfflineAcademicSnapshotCodec.decodeSubjects(subjectPayload).single()
+            val schedule = schedule()
+            val scheduleWithVisual = schedule.copy(teachingAssignment = schedule.teachingAssignment.copy(
+                subject = schedule.teachingAssignment.subject.copy(iconKey = iconKey, colorKey = colorKey),
+            ))
+            val schedulePayload = OfflineAcademicSnapshotCodec.encodeSchedule(listOf(scheduleWithVisual))
+            val restoredSchedule = OfflineAcademicSnapshotCodec.decodeSchedule(schedulePayload).single()
+            val expectedIcon = iconKey?.takeUnless { it == "unknown-icon" }
+            val expectedColor = colorKey?.takeUnless { it == "unknown-color" }
+            assertEquals(expectedIcon, restoredSubject.iconKey)
+            assertEquals(expectedColor, restoredSubject.colorKey)
+            assertEquals(expectedIcon, restoredSchedule.iconKey)
+            assertEquals(expectedColor, restoredSchedule.colorKey)
+            assertFalse(subjectPayload.decodeToString().contains("unknown-"))
+            assertFalse(schedulePayload.decodeToString().contains("unknown-"))
+        }
+    }
+
+    @Test
     fun scheduleWireTimeRejectsTimezoneAndNonCanonicalForms() {
         listOf(
             "1970-01-01T08:00:00Z",

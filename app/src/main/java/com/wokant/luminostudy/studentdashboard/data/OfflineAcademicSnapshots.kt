@@ -134,8 +134,8 @@ internal data class CachedAttendanceSummary(
 
 internal object OfflineAcademicSnapshotCodec {
     private val json = Json { ignoreUnknownKeys = false; isLenient = false }
-    private fun visualIcon(value: String?) = value?.takeIf { it in setOf("book-open", "calculator", "flask", "globe", "music", "palette", "code", "dumbbell", "leaf") }
-    private fun visualColor(value: String?) = value?.takeIf { it in setOf("slate", "blue", "teal", "violet", "amber", "rose", "green") }
+    private fun visualIcon(value: String?) = value?.takeIf { it in setOf("book-open", "calculator", "flask", "globe", "music", "palette", "code", "dumbbell", "leaf", "monitor") }
+    private fun visualColor(value: String?) = value?.takeIf { it in setOf("slate", "blue", "teal", "violet", "amber", "rose", "green", "yellow", "indigo") }
     private val canonicalUuid = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
     private val backendCivilTime = Regex("^1970-01-01T([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9])\\.000Z$")
     private val forbiddenCodePoints = setOf(0x061c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069)
