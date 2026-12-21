@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.Eco
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.MenuBook
@@ -31,6 +32,7 @@ fun SubjectVisualBadge(iconKey: String?, colorKey: String?, modifier: Modifier =
         "code" -> Icons.Outlined.Code
         "dumbbell" -> Icons.Outlined.FitnessCenter
         "leaf" -> Icons.Outlined.Eco
+        "monitor" -> Icons.Outlined.DesktopWindows
         else -> Icons.Outlined.MenuBook
     }
     val colors = when (colorKey) {
@@ -40,6 +42,8 @@ fun SubjectVisualBadge(iconKey: String?, colorKey: String?, modifier: Modifier =
         "amber" -> Color(0xFF92400E) to Color(0xFFFEF3C7)
         "rose" -> Color(0xFF9F1239) to Color(0xFFFFE4E6)
         "green" -> Color(0xFF166534) to Color(0xFFDCFCE7)
+        "yellow" -> Color(0xFF854D0E) to Color(0xFFFEF9C3)
+        "indigo" -> Color(0xFF3730A3) to Color(0xFFE0E7FF)
         else -> Color(0xFF334155) to Color(0xFFF1F5F9)
     }
     Icon(icon, contentDescription = null, tint = colors.first,
